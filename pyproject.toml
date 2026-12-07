@@ -1,7 +1,7 @@
 [project]
-name = "nyc-taxi-eta-service"
-version = "0.1.0"
-description = "NYC taxi trip-time model with drift alarms, retraining policies, FastAPI service and map website."
+name = "ml-retraining-platform"
+version = "0.2.0"
+description = "Production NYC taxi ETA ML platform with Kafka streaming, Feast, MLflow, Adaptive Conformal Inference, and Kubernetes canaries."
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [{ name = "Sreeharsha Kannegundla" }]

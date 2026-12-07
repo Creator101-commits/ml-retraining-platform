@@ -6,7 +6,7 @@ How do you turn an offline taxi ETA retraining benchmark into a
 production ML platform that ingests live streams, prevents
 training-serving skew, detects both data and concept drift without
 false-alarm fatigue, and rolls back broken models automatically? This
-project upgrades the 36-month NYC Yellow Taxi ETA service with Kafka
+project implements a 36-month NYC Yellow Taxi ETA ML platform with Kafka
 streaming, a Feast offline/online feature store, Ray Tune + W&B sweeps,
 MLflow registry, upgraded two-sided drift + Adaptive Conformal
 Inference, Docker/Kubernetes canary deployments with Prometheus
