@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NYC Taxi Trip-Time Service</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <div>
+          <h1>NYC Taxi Trip-Time Service</h1>
+          <p class="sub">
+            LightGBM ETA model, drift alarms and retraining policies.
+            Predictions reflect late-2021 traffic patterns.
+          </p>
+        </div>
+        <div id="anim-controls">
+          <span id="clock" aria-label="Simulation time">00:00</span>
+          <button id="play-pause" type="button">Pause</button>
+        </div>
+        <div id="prediction-card" class="card" hidden>
+          <div class="card-title">Sample prediction</div>
+          <div id="prediction-body"></div>
+        </div>
+      </header>
+      <main>
+        <div id="map" aria-label="NYC taxi map"></div>
+        <aside id="side">
+          <section class="card">
+            <div class="card-title">About the paths</div>
+            <p class="note">
+              Taxi paths are <strong>illustrative</strong>: TLC data records
+              pickup and dropoff zones and times, not GPS traces. Routes are
+              shortest paths on the OSM drive graph between zone centroids.
+            </p>
+          </section>
+          <section class="card">
+            <div class="card-title">Demo days</div>
+            <div id="day-selector"></div>
+            <div id="days-body" class="note"></div>
+          </section>
+          <section class="card">
+            <div class="card-title">Deployment drift</div>
+            <div id="drift-chart"></div>
+            <ul class="drift-legend">
+              <li><span class="sw" style="background:#ffd166"></span>static MAE</li>
+              <li><span class="sw" style="background:#4cc2ff"></span>monthly MAE</li>
+              <li><span class="sw" style="background:#ff9e64"></span>drift MAE</li>
+              <li><span class="sw cut"></span>degraded cut</li>
+              <li><span class="sw alarm"></span>alarm month</li>
+              <li><span class="sw retrain"></span>drift retrain</li>
+            </ul>
+            <p class="note" id="drift-caption"></p>
+          </section>
+          <section class="card">
+            <div class="card-title">Legend</div>
+            <ul class="legend">
+              <li><span class="sw zone"></span>Taxi zone</li>
+              <li><span class="sw route"></span>Illustrative route (selected day)</li>
+              <li><span class="sw taxi"></span>Taxi (animated)</li>
+              <li><span class="sw degraded"></span>Degraded month</li>
+            </ul>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

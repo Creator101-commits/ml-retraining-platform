@@ -1,0 +1,20 @@
+.git
+.github
+.venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+artifacts
+web/node_modules
+dist
+*.parquet
+*.graphml
+*.npz
+.kaggle
+
+# The served model bundle is the one curated output the image needs.
+!results/
+results/*
+!results/model_bundle/
+!results/model_bundle/**
