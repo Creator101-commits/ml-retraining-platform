@@ -30,7 +30,7 @@ SRC_TITLE="$(basename "$SRC_DATASET")"
 TS="$(date +%Y%m%d-%H%M%S)"
 OUT_DIR="artifacts/kaggle/${TS}"
 
-DIGEST="$(find src tests kaggle kaggle_smoke feature_repo pyproject.toml README.md LICENSE -type f \
+DIGEST="$(find src tests kaggle kaggle_smoke pyproject.toml README.md LICENSE -type f \
   ! -name '.DS_Store' ! -path '*/__pycache__/*' ! -path '*/.venv/*' \
   ! -path '*/.pytest_cache/*' -print0 2>/dev/null \
   | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
@@ -44,7 +44,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/ds"
-for item in src tests kaggle kaggle_smoke feature_repo pyproject.toml README.md LICENSE; do
+for item in src tests kaggle kaggle_smoke pyproject.toml README.md LICENSE; do
   if [ -e "$item" ]; then
     mkdir -p "$TMP/ds/$(dirname "$item")"
     cp -R "$item" "$TMP/ds/$item"

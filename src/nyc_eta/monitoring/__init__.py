@@ -9,6 +9,7 @@ from nyc_eta.monitoring.drift_v2 import (
     ADWINResidualDetector,
     DriftReferenceState,
     PageHinkleyDetector,
+    compute_daily_mae_series,
     population_stability_index,
     two_sided_log_volume_shock,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "DriftReferenceState",
     "PageHinkleyDetector",
     "PolicyCostSummary",
+    "compute_daily_mae_series",
     "compute_policy_tco",
     "population_stability_index",
     "two_sided_log_volume_shock",

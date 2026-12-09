@@ -19,7 +19,7 @@
   "val_mae": 3.6609312998516548,
   "model_note": "Served model trained on 2021-10..2021-12; predictions reflect late-2021 traffic patterns.",
   "confidence": 0.2,
-  "git_sha": "e18c996af238f19b1a595e763b64a8f383a8f2c9",
+  "git_sha": "4c43a1203918fd026c388eba9a47f11358aafbc8",
   "clean_counts": {
     "reused_deploy_frames": true
   }

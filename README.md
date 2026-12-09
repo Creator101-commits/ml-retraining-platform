@@ -1,92 +1,67 @@
-# Production ML Platform with Automated Retraining
+# Adaptive ML Retraining Platform
 
-> End-to-end MLOps: Kafka, Feast, Ray/W&B, MLflow, K8s canaries, and drift monitoring
+> End-to-end NYC Yellow Taxi ETA deployment system with historical stream replay, real drift detection, automated champion-challenger retraining, Adaptive Conformal Inference, FastAPI, MLflow, and Prometheus
 
-How do you turn an offline taxi ETA retraining benchmark into a
-production ML platform that ingests live streams, prevents
-training-serving skew, detects both data and concept drift without
-false-alarm fatigue, and rolls back broken models automatically? This
-project implements a 36-month NYC Yellow Taxi ETA ML platform with Kafka
-streaming, a Feast offline/online feature store, Ray Tune + W&B sweeps,
-MLflow registry, upgraded two-sided drift + Adaptive Conformal
-Inference, Docker/Kubernetes canary deployments with Prometheus
-auto-rollback, and infrastructure cost modeling.
+This project implements a functioning end-to-end ML deployment and retraining platform trained and evaluated across **36 months of real NYC Yellow Taxi data (`2019-01` to `2021-12`)**, including the April 2020 COVID-19 distribution collapse. Historical trips are replayed as a live stream through a schema-enforced ingestion guard into a real FastAPI + Prometheus service, monitored by two-sided volume-shock, covariate PSI, prediction Wasserstein, and Page-Hinkley/ADWIN concept-drift detectors wired directly to an automated LightGBM challenger trainer, MLflow model registry, and champion-challenger promotion gate.
 
-![NYC taxi ETA and v2 platform results: monthly MAE by retraining policy through COVID, paired bootstrap differences, drift-signal lead/lag correlations, Static vs ACI 80% coverage through COVID, two-sided log-volume shock, and 30-month TCO and platform gates](image.png)
+![NYC taxi ETA adaptive retraining platform results: monthly MAE by retraining policy through COVID, paired day-cluster bootstrap differences, drift-signal lead/lag correlations, Static vs ACI 80% coverage through COVID, two-sided log-volume shock, and 30-month TCO and retraining frequency](image.png)
 
-The figure shows the verified full 36-month NYC TLC + v2 platform
-Kaggle CPU benchmark (`results/manifest.json` and
-`results/v2_platform_metrics.json`): (a) monthly MAE per policy across
-the 30 deployment months (2019-07 to 2021-12), (b) paired day-cluster
-bootstrap differences, (c) drift lead/lag correlations, (d) Static vs
-Adaptive Conformal Inference (ACI) 80% interval coverage through the
-COVID shock, (e) two-sided log-volume shock catching April 2020
-(`2.55`), and (f) 30-month Total Cost of Ownership (TCO) ledger with
-verified platform invariants.
+All figures and tables are generated directly from verified 36-month Kaggle CPU outputs ([`results/manifest.json`](results/manifest.json), [`results/v2_platform_metrics.json`](results/v2_platform_metrics.json)) and live TCP HTTP serving benchmarks ([`results/serving_http_bench.json`](results/serving_http_bench.json)).
 
-## Verified full 36-month NYC TLC + v2 platform results (`results/`)
+## Verified 36-Month Retraining & Champion-Challenger Results (`results/`)
 
-Executed on real NYC Yellow Taxi data (`2019-01` to `2021-12`, 36
-months, Kaggle CPU runtime `5,056.3s`, `ordering_ok: true`, source
-digest `cb3e83e1dabd`), paired with 52 passing local pytest tests, ruff
-clean, and strict mypy across 30 source files:
+Evaluated over the 30 deployment months (`2019-07` to `2021-12`) with strict causal ordering (`ordering_ok: true`):
 
-### Retraining policy MAE and 30-month TCO (2019-07 to 2021-12)
+| Policy | Retrains Triggered | Promoted / Rejected | Mean Monthly MAE (min) | Measured Retrain Compute | 30-Month Cost (USD) |
+| :--- | ---: | :--- | ---: | ---: | ---: |
+| `static` (frozen 2019-06 model) | 0 | — | 3.701 | 0.0 s | \$12,239.91 |
+| **`monthly` (unconditional schedule)** | **30** | — | **3.262** | — | **\$9,427.84** |
+| `drift` (v1 heuristic trigger) | 22 | — | 3.295 | — | \$10,047.61 |
+| **`drift_v2` (drift -> challenger -> gate)** | **15** | **12 promoted / 3 rejected** | **3.386** | **326.6 s** | **\$10,370.58** |
 
-| Policy | Mean Monthly MAE (min) | 30-Month TCO (USD) | Retrains |
+Key empirical findings:
+- **Real drift-to-retraining loop (`drift_v2`):** Combining two-sided log-volume shock (`|log(V_t / V_ref)| >= 0.40`, catching April 2020 immediately at `2.55`), covariate PSI, prediction Wasserstein distance, and Page-Hinkley / ADWIN concept drift triggered **15 retrains** across 30 months (half the frequency of monthly retraining). Each alarm trained a fresh LightGBM challenger on the rolling window and evaluated it on held-out validation data against the incumbent champion: **12 challengers were promoted** (resetting the drift reference distribution) and **3 challengers were rejected** when they failed to beat the champion.
+- **Honest cost/accuracy tradeoff:** Under the modeled SLA-penalty ledger (`$275/mo` serving + `$4.50/retrain` + MAE SLA penalty), unconditional `monthly` retraining achieves the lowest MAE (`3.262 min`) and total cost (`$9,427.84`), while `drift_v2` cuts retraining compute by `50%` (`15` vs `30` runs, `326.6 s` total wall time) and reduces MAE by `0.315 min` vs the frozen static model (`3.386` vs `3.701 min`).
+
+### Adaptive Conformal Inference (ACI) vs Static 80% Prediction Intervals
+
+| Period | Static Conformal Coverage (Width) | ACI Coverage (Width) | Target |
 | :--- | ---: | ---: | ---: |
-| `static` | 3.701 | $16,589.90 | 0 |
-| **`monthly`** | **3.262** | **$13,777.80** | 30 |
-| `drift` | 3.295 | $14,397.60 | 22 |
+| 30-month deployment mean | 76.40% (`12.42 min`) | **80.00%** (`11.76 min`) | 80.0% |
+| Worst single month | 52.44% | **79.85%** | 80.0% |
+| April 2020 COVID shock (`2020-04`) | 52.44% (`12.40 min`) | **80.13%** (`20.51 min`) | 80.0% |
+| May 2020 (`2020-05`) | 61.04% (`13.67 min`) | **79.93%** (`16.73 min`) | 80.0% |
+| June 2020 (`2020-06`) | 67.12% (`13.24 min`) | **79.98%** (`10.59 min`) | 80.0% |
 
-### Adaptive Conformal Inference (ACI) vs Static 80% Coverage through COVID
+ACI widens intervals rapidly during the April 2020 regime shift (`20.51 min`) to preserve nominal `80%` coverage and tightens back to `10.59 min` by June 2020, beating static conformal on both coverage (`80.00%` vs `76.40%`) and average sharpness (`11.76` vs `12.42 min`).
 
-| Metric / Month | Static Conformal | ACI (v2) | Target |
-| :--- | ---: | ---: | ---: |
-| Overall 30-month mean | 76.40% | **80.00%** | 80.0% |
-| Worst month (min) | 52.44% | **79.83%** | 80.0% |
-| April 2020 (`2020-04`) | 52.44% | **80.13%** | 80.0% |
-| May 2020 (`2020-05`) | 61.04% | **80.00%** | 80.0% |
-| June 2020 (`2020-06`) | 67.12% | **79.93%** | 80.0% |
+## Live HTTP Serving & Prometheus Telemetry (`results/serving_http_bench.json`)
 
-- **Two-sided volume shock + delayed-label concept drift**: catches the
-  April 2020 COVID collapse immediately (`april_2020_vol_alarm: true`,
-  `log_volume_shock = 2.546`), fixing v1's one-sided volume blind spot.
-- **Training-serving parity and streaming DLQ**: Feast offline/online
-  feature parity verified across 50 real NYC zones with
-  `max_abs_diff = 0.0` (`atol = 1e-6`); Kafka/Redpanda ingestion
-  quarantined `20/20` (`100.0%`) injected post-trip leakage and corrupt
-  events into the DLQ while passing `200/200` valid trips.
-- **Kubernetes canary auto-rollback**: healthy canary progressed cleanly
-  to `100%` traffic weight; chaos fault-injection triggered automated
-  Prometheus SLO rollback (`chaos_rolled_back: true`).
+Benchmarked against the real running `uvicorn` FastAPI server serving the trained 36-month LightGBM champion bundle (`results/model_bundle/`, `600` real TCP HTTP `POST /predict` requests after `20` warmups at concurrency `8`):
 
-## How it works
+- **Throughput:** **`367.42 QPS`** (`1.633 s` total, `0 / 600` HTTP errors)
+- **End-to-end TCP HTTP latency:** `p50 = 21.94 ms`, `p95 = 26.10 ms`, `p99 = 29.09 ms`, `max = 33.32 ms`
+- **Live Prometheus `/metrics` scrape verified (`200 OK`):** exports real request counters (`nyc_eta_http_requests_total`), error rates (`nyc_eta_http_error_rate`), latency histograms (`nyc_eta_request_latency_seconds`), prediction & interval-width distributions (`nyc_eta_prediction_minutes`, `nyc_eta_prediction_interval_width_minutes`), and active champion metadata (`nyc_eta_model_info`).
+- **Schema & leakage guard:** quarantined `20/20` (`100%`) injected post-trip leakage and corrupt events while ingesting `200/200` valid trips cleanly.
+
+## Architecture
 
 ```text
-NYC TLC Parquet (36 mos) + Kafka streams (DLQ) -> Feast (Parquet + Redis)
--> Ray Tune + W&B sweeps -> Champion/Challenger Gate -> MLflow Registry
--> K8s NGINX Canary (90/10 -> 100/0) + FastAPI + Prometheus/Grafana
--> Two-sided Data + Delayed-Label Concept Drift + ACI -> Auto-Retrain / Rollback
+NYC TLC Parquet (36 months) -> Historical Stream Replayer (schema & leakage guard)
+  -> FastAPI Prediction Service + Prometheus /metrics (Docker Compose + Grafana)
+  -> Two-Sided Volume Shock + PSI + Wasserstein + Page-Hinkley/ADWIN Drift Detector
+  -> Automated LightGBM Challenger Training + MLflow Registry + Champion-Challenger Gate
+  -> Adaptive Conformal Inference (80% intervals)
 ```
 
-## Run it
+## Run It
 
 ```bash
 uv sync
-uv run pytest
 uv run ruff check .
 uv run mypy src
+uv run pytest -q
+uv run python -m nyc_eta.serving.http_bench --bundle results/model_bundle --out results/serving_http_bench.json
 uv run --with matplotlib python scripts/render_figure.py
+docker compose up --build
 ```
-
-Full 36-month historical replay runs on Kaggle CPU or Colab Pro High-RAM:
-
-```bash
-scripts/kaggle_run.sh --smoke
-scripts/kaggle_run.sh
-```
-
-## Notes
-
-- Archived v1 Kaggle outputs live in `Creator101-commits/ml-artifacts-archive`.

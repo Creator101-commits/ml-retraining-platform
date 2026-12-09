@@ -185,3 +185,77 @@ class TestService:
             "pickup_zone_id", "dropoff_zone_id", "pickup_datetime"
         }
         assert not (fields & config.FORBIDDEN_FEATURES)
+
+    def test_prometheus_metrics_endpoint_tracks_requests_latency_preds_and_errors(
+        self, client
+    ):
+        from nyc_eta.serving.http_bench import parse_prometheus_metrics
+
+        ok = client.post(
+            "/predict",
+            json={
+                "pickup_zone_id": 1,
+                "dropoff_zone_id": 2,
+                "pickup_datetime": "2019-07-04T08:30:00",
+            },
+        )
+        assert ok.status_code == 200
+        bad = client.post(
+            "/predict",
+            json={
+                "pickup_zone_id": 264,
+                "dropoff_zone_id": 2,
+                "pickup_datetime": "2019-07-04T08:30:00",
+            },
+        )
+        assert bad.status_code == 422
+
+        m = client.get("/metrics")
+        assert m.status_code == 200
+        assert "text/plain" in m.headers["content-type"]
+        body = m.text
+        assert "nyc_eta_http_requests_total" in body
+        assert "nyc_eta_request_latency_seconds" in body
+        assert "nyc_eta_prediction_minutes" in body
+        assert "nyc_eta_prediction_interval_width_minutes" in body
+        assert "nyc_eta_model_info" in body
+        assert "nyc_eta_http_error_rate" in body
+
+        parsed = parse_prometheus_metrics(body)
+        assert parsed["predict_requests_200"] == pytest.approx(1.0)
+        assert parsed["predict_http_errors"] == pytest.approx(1.0)
+        assert parsed["prediction_observations"] == pytest.approx(1.0)
+        assert parsed["interval_width_observations"] == pytest.approx(1.0)
+        assert parsed["model_info_labels"]["model_version"] == "fixture-sha"
+        assert parsed["model_info_labels"]["model_alias"] == "champion"
+
+    def test_resolve_bundle_dir_reads_nyc_eta_model_dir(self, monkeypatch, bundle):
+        from nyc_eta.service import resolve_bundle_dir
+
+        monkeypatch.setenv("NYC_ETA_MODEL_DIR", str(bundle))
+        assert resolve_bundle_dir() == bundle
+
+    def test_live_tcp_http_benchmark_and_metrics_scrape(self, bundle, tmp_path):
+        from nyc_eta.serving.http_bench import run_http_benchmark
+
+        out_json = tmp_path / "serving_bench.json"
+        res = run_http_benchmark(
+            bundle,
+            out_path=out_json,
+            n_requests=20,
+            warmup_requests=4,
+            concurrency=4,
+            seed=7,
+        )
+        assert out_json.exists()
+        assert res["transport"] == "tcp_http"
+        assert res["errors"]["count"] == 0
+        assert res["errors"]["error_rate"] == 0.0
+        assert res["throughput"]["qps"] > 0.0
+        assert res["latency_ms"]["p50"] > 0.0
+        assert res["latency_ms"]["p99"] >= res["latency_ms"]["p50"]
+        assert res["prometheus_scrape"]["status_code"] == 200
+        assert res["prometheus_scrape"]["predict_requests_200"] == pytest.approx(24.0)
+        assert res["prometheus_scrape"]["predict_http_errors"] == pytest.approx(0.0)
+        assert res["prometheus_scrape"]["prediction_observations"] == pytest.approx(24.0)
+

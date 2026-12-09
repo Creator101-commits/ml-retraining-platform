@@ -1,46 +1,91 @@
-"""Comprehensive v2 tests for streaming, Feast parity, drift v2, ACI, HPO, canary rollback & TCO."""
+"""Comprehensive v2 tests: schema guard, calibrated drift, ACI, full-feature HPO, replay & TCO."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from nyc_eta.feature_store import (
-    UnifiedFeatureStore,
-    verify_training_serving_parity,
-)
+from nyc_eta import config, models
+from nyc_eta.features import BOROUGH_CATEGORIES, ZONE_ID_CATEGORIES
 from nyc_eta.monitoring import (
     ADWINResidualDetector,
     DriftReferenceState,
     PageHinkleyDetector,
+    compute_daily_mae_series,
     compute_policy_tco,
     two_sided_log_volume_shock,
 )
-from nyc_eta.serving import (
-    CanaryController,
-    CanaryMetricsSnapshot,
-    PlatformMetricsExporter,
-    route_traffic,
-)
+from nyc_eta.platform_v2_bench import run_v2_platform_stage
+from nyc_eta.policies import PolicyResult
 from nyc_eta.streaming import (
-    TOPIC_DLQ,
-    TOPIC_RAW,
-    InMemoryKafkaBus,
+    HistoricalStreamReplayer,
+    ReplayConfig,
     ZoneCongestionAggregator,
-    ingest_raw_trip_batch,
+    validate_request_batch,
 )
 from nyc_eta.training import (
     AdaptiveConformalPredictor,
+    GateThresholds,
     evaluate_champion_vs_challenger,
     run_hpo_sweep,
 )
 
 
-def test_streaming_schema_rejects_post_trip_leakage_to_dlq() -> None:
-    bus = InMemoryKafkaBus()
+def _make_synthetic_month(
+    rng: np.random.Generator,
+    n: int,
+    start: str,
+    *,
+    dur_shift: float = 0.0,
+    slope: float = 1.8,
+) -> pd.DataFrame:
+    pu = rng.integers(1, 25, size=n)
+    do = rng.integers(1, 25, size=n)
+    hav = rng.uniform(0.5, 12.0, size=n)
+    road = hav * 1.25
+    # Spread trips across 28 days so daily MAE aggregation exercises calendar days.
+    day_offsets = rng.integers(0, 28, size=n)
+    min_offsets = rng.integers(0, 1440, size=n)
+    base = pd.Timestamp(start)
+    pickups = [
+        base + pd.Timedelta(days=int(d), minutes=int(m))
+        for d, m in zip(day_offsets, min_offsets, strict=True)
+    ]
+    zone_effect = (pu % 5) * 0.6 - (do % 4) * 0.4
+    mins = np.clip(
+        4.0 + slope * road + zone_effect + dur_shift + rng.normal(0.0, 1.4, size=n),
+        1.5,
+        120.0,
+    )
+    boroughs = ["Manhattan", "Brooklyn", "Queens"]
+    pu_b = [boroughs[int(z) % 3] for z in pu]
+    do_b = [boroughs[int(z) % 3] for z in do]
+    return pd.DataFrame(
+        {
+            "pickup": pd.to_datetime(pickups),
+            "pu_zone": pd.Categorical(pu, categories=ZONE_ID_CATEGORIES),
+            "do_zone": pd.Categorical(do, categories=ZONE_ID_CATEGORIES),
+            "pu_borough": pd.Categorical(pu_b, categories=BOROUGH_CATEGORIES),
+            "do_borough": pd.Categorical(do_b, categories=BOROUGH_CATEGORIES),
+            "same_zone": (pu == do).astype(int),
+            "pu_airport": np.zeros(n, dtype=int),
+            "do_airport": np.zeros(n, dtype=int),
+            "haversine_km": hav,
+            "road_km": road,
+            "pickup_hour": [p.hour for p in pickups],
+            "pickup_dow": [p.day_of_week for p in pickups],
+            "is_holiday": np.zeros(n, dtype=int),
+            "minutes": mins,
+        }
+    )
+
+
+def test_booking_schema_quarantines_post_trip_leakage_and_aggregates_congestion() -> None:
     t0 = datetime(2020, 4, 1, 8, 30, tzinfo=UTC)
     msgs = [
         {"trip_id": "ok-1", "pickup_zone": 132, "dropoff_zone": 236, "pickup_datetime": t0},
@@ -59,10 +104,9 @@ def test_streaming_schema_rejects_post_trip_leakage_to_dlq() -> None:
             "tpep_dropoff_datetime": t0 + timedelta(minutes=25),
         },
     ]
-    valid, dlq = ingest_raw_trip_batch(msgs, bus)
-    assert len(valid) == 1 and dlq == 2
-    assert bus.topic_depth(TOPIC_RAW) == 1
-    assert bus.topic_depth(TOPIC_DLQ) == 2
+    valid, quarantined = validate_request_batch(msgs)
+    assert len(valid) == 1
+    assert len(quarantined) == 2
 
     agg = ZoneCongestionAggregator()
     for i in range(5):
@@ -73,62 +117,63 @@ def test_streaming_schema_rejects_post_trip_leakage_to_dlq() -> None:
     assert snap["zone_mean_eta_1h"] == pytest.approx(22.5)
 
 
-def test_feast_offline_online_point_in_time_parity() -> None:
-    store = UnifiedFeatureStore(use_fakeredis=True)
-    t_past = pd.Timestamp("2020-03-01T10:00:00Z")
-    t_now = pd.Timestamp("2020-03-01T11:00:00Z")
-    t_future = pd.Timestamp("2020-03-01T12:00:00Z")
-    offline = pd.DataFrame(
-        [
-            {
-                "pickup_zone": 100, "event_timestamp": t_past,
-                "zone_pickups_15m": 12.0, "zone_pickups_1h": 45.0,
-                "zone_pickups_24h": 500.0, "zone_mean_eta_1h": 14.2,
-            },
-            # Future row MUST NOT leak into t_now lookup!
-            {
-                "pickup_zone": 100, "event_timestamp": t_future,
-                "zone_pickups_15m": 999.0, "zone_pickups_1h": 999.0,
-                "zone_pickups_24h": 999.0, "zone_mean_eta_1h": 99.9,
-            },
-            {
-                "pickup_zone": 132, "event_timestamp": t_past,
-                "zone_pickups_15m": 30.0, "zone_pickups_1h": 110.0,
-                "zone_pickups_24h": 1400.0, "zone_mean_eta_1h": 31.5,
-            },
-        ]
-    )
-    store.ingest_offline_features(offline)
-    ent = pd.DataFrame({"pickup_zone": [100, 132], "event_timestamp": [t_now, t_now]})
-    hist = store.get_historical_features(ent)
-    # Zero future leakage: zone 100 at t_now sees t_past (12.0), never t_future (999.0).
-    assert hist.loc[0, "zone_pickups_15m"] == pytest.approx(12.0)
-
-    parity = verify_training_serving_parity(store, ent, as_of=t_now, atol=1e-6)
-    assert parity["parity_ok"] is True
-    assert float(parity["max_abs_diff"]) < 1e-6
-
-
-def test_drift_v2_fixes_covid_collapse_and_reference_reset_and_concept_drift() -> None:
-    # 1. Two-sided volume catches BOTH 97% COVID collapse (ratio=0.03) AND 2x surge!
+def test_calibrated_drift_no_false_alarms_on_calm_heavy_tailed_stream_but_catches_shift() -> None:
+    # 1. Two-sided volume catches BOTH 97% COVID collapse and 2x surge.
     assert two_sided_log_volume_shock(300, 10_000.0) > 3.0
     assert two_sided_log_volume_shock(20_000, 10_000.0) > 0.65
 
-    rng = np.random.default_rng(0)
+    rng = np.random.default_rng(7)
+    # 2. Heavy-tailed stationary trip residuals aggregated by day must NOT false-alarm!
+    n_days = 30
+    trips_per_day = 150
+    base = pd.Timestamp("2019-07-01")
+    ts_calm = pd.to_datetime(
+        [
+            base + pd.Timedelta(days=d, minutes=int(m))
+            for d in range(n_days)
+            for m in rng.integers(0, 1440, trips_per_day)
+        ]
+    )
+    # Log-normal heavy-tailed single-trip absolute residuals (mean ~3.5 min, occasional 35m tail).
+    calm_ae = rng.lognormal(mean=0.95, sigma=0.75, size=n_days * trips_per_day)
+    val_ae = rng.lognormal(mean=0.95, sigma=0.75, size=n_days * trips_per_day)
+
     ref_x = rng.normal(0.0, 1.0, size=(1000, 3))
     ref_p = rng.normal(15.0, 2.0, size=1000)
-    state = DriftReferenceState(
-        ref_preds=ref_p, ref_monthly_volume=10_000.0, ref_feature_matrix=ref_x
+    state = DriftReferenceState.from_validation(
+        ref_preds=ref_p,
+        ref_abs_residuals=val_ae,
+        ref_timestamps=ts_calm,
+        ref_monthly_volume=10_000.0,
+        ref_feature_matrix=ref_x,
     )
+    ph = PageHinkleyDetector(delta=0.75, threshold=6.0, min_obs=5, reference_mean=0.0)
+    adwin = ADWINResidualDetector(max_window=60, delta=0.005, min_split=7, min_abs_diff=0.50)
 
-    # COVID shock: 97% volume collapse + shifted predictions -> alarm fires!
+    daily_calm = compute_daily_mae_series(calm_ae, ts_calm)
+    z_calm = state.standardize_daily_maes(daily_calm)
+    assert not any(ph.update(float(z)) for z in z_calm)
+    assert not any(adwin.update(float(v)) for v in daily_calm)
+
+    # 3. Genuine +2.5 minute regime shift fires Page-Hinkley and ADWIN cleanly!
+    shifted_ae = calm_ae + 2.5
+    daily_shift = compute_daily_mae_series(shifted_ae, ts_calm)
+    z_shift = state.standardize_daily_maes(daily_shift)
+    assert any(ph.update(float(z)) for z in z_shift)
+    assert any(adwin.update(float(v)) for v in daily_shift)
+
+    # 4. Reference reset increments n_resets ONLY when explicitly called after promotion.
+    assert state.n_resets == 0
     shock_x = rng.normal(1.2, 1.0, size=(500, 3))
     shock_p = rng.normal(11.0, 1.5, size=500)
     ev1 = state.evaluate_window(shock_p, cur_volume=300, cur_features=shock_x)
     assert ev1["vol_alarm"] is True and ev1["retrain_triggered"] is True
+    assert state.n_resets == 0  # Still anchored until promotion!
 
-    # After validated retrain, resetting reference to the new regime clears stuck false alarms!
-    state.reset_reference(shock_p, 300.0, shock_x)
+    state.reset_reference(
+        shock_p, 300.0, shock_x, new_abs_residuals=shifted_ae, new_timestamps=ts_calm
+    )
+    assert state.n_resets == 1
     ev2 = state.evaluate_window(
         rng.normal(11.0, 1.5, size=500),
         cur_volume=310,
@@ -136,132 +181,148 @@ def test_drift_v2_fixes_covid_collapse_and_reference_reset_and_concept_drift() -
     )
     assert ev2["vol_alarm"] is False and ev2["retrain_triggered"] is False
 
-    # 2. Delayed-label Page-Hinkley & ADWIN detect residual mean jump!
-    ph = PageHinkleyDetector(delta=0.05, threshold=8.0, min_obs=20)
-    adwin = ADWINResidualDetector(max_window=300, delta=0.01, min_split=30)
-    ph_fired = False
-    adwin_fired = False
-    for _ in range(100):
-        r = float(abs(rng.normal(1.0, 0.2)))
-        assert not ph.update(r)
-        adwin.update(r)
-    for _ in range(100):
-        r = float(abs(rng.normal(4.5, 0.3)))
-        ph_fired = ph_fired or ph.update(r)
-        adwin_fired = adwin_fired or adwin.update(r)
-    assert ph_fired is True and adwin_fired is True
 
-
-def test_adaptive_conformal_recovers_coverage_under_shock() -> None:
+def test_adaptive_conformal_recovers_coverage_and_tracks_width() -> None:
     rng = np.random.default_rng(42)
     cal_res = np.abs(rng.normal(0.0, 0.12, size=400))
     aci = AdaptiveConformalPredictor(cal_res, alpha_target=0.20, gamma=0.04, window_size=250)
-    # Abrupt 3x residual shock (simulating COVID regime shift): ACI adapts alpha_t -> recovers ~80%!
     covered_flags: list[bool] = []
+    widths: list[float] = []
     for _ in range(400):
         pred = 15.0
         actual = float(np.expm1(np.log1p(pred) + rng.normal(0.0, 0.38)))
-        _lo, _hi, cov = aci.predict_and_update(pred, actual)
+        lo, hi, cov = aci.predict_and_update(pred, actual)
         covered_flags.append(cov)
-    # Coverage on the second half (after adaptation) must recover close to 0.80.
+        widths.append(hi - lo)
     late_cov = float(np.mean(covered_flags[150:]))
     assert 0.72 <= late_cov <= 0.88
+    assert float(np.mean(widths[150:])) > float(np.mean(widths[:20]))
+
+    aci.reset_residuals(cal_res, reset_alpha=True)
+    assert aci.alpha_t == pytest.approx(0.20)
 
 
-def test_hpo_sweep_promotion_gate_canary_rollback_and_tco() -> None:
-    rng = np.random.default_rng(7)
-    X_tr = pd.DataFrame(rng.normal(size=(300, 4)), columns=["f0", "f1", "f2", "f3"])
-    y_tr = np.clip(12.0 + 3.0 * X_tr["f0"] - 1.5 * X_tr["f1"] + rng.normal(0, 1.0, 300), 2.0, 60.0)
-    X_va = pd.DataFrame(rng.normal(size=(120, 4)), columns=["f0", "f1", "f2", "f3"])
-    y_va = np.clip(12.0 + 3.0 * X_va["f0"] - 1.5 * X_va["f1"] + rng.normal(0, 1.0, 120), 2.0, 60.0)
+def test_hpo_preserves_categoricals_measures_latency_and_enforces_gate() -> None:
+    rng = np.random.default_rng(11)
+    tr = _make_synthetic_month(rng, 450, "2019-01-01")
+    va = _make_synthetic_month(rng, 180, "2019-05-01")
+    X_tr = tr[config.FEATURE_COLUMNS]
+    X_va = va[config.FEATURE_COLUMNS]
 
-    sweep = run_hpo_sweep(X_tr, y_tr.to_numpy(), X_va, y_va.to_numpy(), n_trials=4, seed=0)
+    sweep = run_hpo_sweep(
+        X_tr,
+        tr["minutes"].to_numpy(dtype=np.float64),
+        X_va,
+        va["minutes"].to_numpy(dtype=np.float64),
+        n_trials=3,
+        seed=0,
+        n_jobs=1,
+    )
+    assert set(sweep["categorical_features"]) == set(config.CATEGORICAL_FEATURES)
     assert sweep["best_val_mae"] < 3.0
     assert sweep["val_coverage_80"] >= 0.72
+    assert sweep["val_mean_interval_width_80"] > 0.0
+    assert sweep["val_p99_inference_ms"] > 0.0
 
     good = evaluate_champion_vs_challenger(
-        champion_mae=3.50, challenger_mae=3.20, challenger_coverage_80=0.81, challenger_p99_ms=12.0
+        champion_mae=3.50,
+        challenger_mae=3.20,
+        champion_rmse=5.0,
+        challenger_rmse=4.8,
+        champion_p90_error=7.0,
+        challenger_p90_error=6.7,
+        challenger_coverage_80=0.81,
+        challenger_p99_ms=12.0,
+    )
+    bad_rmse = evaluate_champion_vs_challenger(
+        champion_mae=3.50,
+        challenger_mae=3.45,
+        champion_rmse=5.0,
+        challenger_rmse=5.9,
+        challenger_coverage_80=0.81,
+        challenger_p99_ms=12.0,
     )
     bad_lat = evaluate_champion_vs_challenger(
-        champion_mae=3.50, challenger_mae=3.20, challenger_coverage_80=0.81, challenger_p99_ms=85.0
+        champion_mae=3.50,
+        challenger_mae=3.20,
+        challenger_coverage_80=0.81,
+        challenger_p99_ms=85.0,
     )
-    assert good.promote is True and bad_lat.promote is False
+    assert good.promote is True
+    assert bad_rmse.promote is False
+    assert bad_lat.promote is False
 
-    # Chaos test: healthy step promotes 10 -> 25%, then latency/5xx fault triggers instant rollback!
-    exp = PlatformMetricsExporter()
-    ctrl = CanaryController(exporter=exp)
-    exp.observe_request("canary", 200, 8.5)
-    act1 = ctrl.evaluate_step(
-        CanaryMetricsSnapshot(
-            canary_p99_ms=15.0,
-            canary_5xx_rate=0.0,
-            canary_mae=3.20,
-            champion_mae=3.25,
-            pred_wasserstein=0.2,
-        )
-    )
-    assert act1.action == "promote" and act1.new_weight_pct == 25
-
-    act_fault = ctrl.evaluate_step(
-        CanaryMetricsSnapshot(
-            canary_p99_ms=92.0,
-            canary_5xx_rate=0.04,
-            canary_mae=4.10,
-            champion_mae=3.25,
-            pred_wasserstein=2.4,
-        )
-    )
-    assert act_fault.action == "rollback" and act_fault.new_weight_pct == 0 and ctrl.rolled_back
-    assert len(act_fault.violations) == 4
-
-    n_c, n_k = route_traffic(1000, canary_weight_pct=10, seed=0)
-    assert n_c + n_k == 1000 and 70 <= n_k <= 130
-
-    # TCO ledger compares static vs v2 retraining cleanly.
     tco_static = compute_policy_tco("static", [3.90] * 30, n_retrains=0)
-    tco_v2 = compute_policy_tco("v2_drift_aci", [3.28] * 30, n_retrains=6)
+    tco_v2 = compute_policy_tco("drift_v2", [3.28] * 30, n_retrains=4, retrain_wall_seconds=42.5)
     assert tco_v2.total_cost_usd < tco_static.total_cost_usd
+    assert tco_v2.retrain_wall_seconds == pytest.approx(42.5)
 
 
-def test_run_v2_platform_stage_end_to_end(tmp_path: pytest.TempPathFactory) -> None:
-    import json
-    from pathlib import Path
+def test_historical_stream_replayer_promotes_challenger_and_resets_ref_only_on_promotion() -> None:
+    rng = np.random.default_rng(99)
+    tr = _make_synthetic_month(rng, 700, "2019-01-01", dur_shift=0.0)
+    va = _make_synthetic_month(rng, 400, "2019-05-01", dur_shift=0.0)
+    m_calm = _make_synthetic_month(rng, 500, "2019-07-01", dur_shift=0.0)
+    m_shock1 = _make_synthetic_month(rng, 600, "2020-04-01", dur_shift=7.0, slope=2.4)
+    m_shock2 = _make_synthetic_month(rng, 500, "2020-05-01", dur_shift=7.0, slope=2.4)
 
-    from nyc_eta import config, models
-    from nyc_eta.platform_v2_bench import run_v2_platform_stage
-    from nyc_eta.policies import PolicyResult
+    cfg = models.LGBMConfig(num_leaves=15, min_data_in_leaf=10)
+    initial_champ = models.train_lgbm(tr, va, cfg, seed=0)
 
-    rng = np.random.default_rng(123)
-
-    def _make_frame(n: int, start: str, dur_shift: float = 0.0) -> pd.DataFrame:
-        pu = rng.integers(1, 30, size=n)
-        do = rng.integers(1, 30, size=n)
-        hav = rng.uniform(0.5, 12.0, size=n)
-        road = hav * 1.25
-        mins = np.clip(4.0 + 1.8 * road + dur_shift + rng.normal(0.0, 1.5, size=n), 1.5, 90.0)
-        return pd.DataFrame(
-            {
-                "pickup": pd.date_range(start, periods=n, freq="min"),
-                "pu_zone": pd.Categorical(pu),
-                "do_zone": pd.Categorical(do),
-                "pu_borough": pd.Categorical(["Manhattan"] * n),
-                "do_borough": pd.Categorical(["Manhattan"] * n),
-                "same_zone": (pu == do).astype(int),
-                "pu_airport": np.zeros(n, dtype=int),
-                "do_airport": np.zeros(n, dtype=int),
-                "haversine_km": hav,
-                "road_km": road,
-                "pickup_hour": rng.integers(0, 24, size=n),
-                "pickup_dow": rng.integers(0, 7, size=n),
-                "is_holiday": np.zeros(n, dtype=int),
-                "minutes": mins,
-            }
+    clean_counts = {
+        "2019-07": {"dropoff_after_pickup": 6_600_000},
+        "2020-04": {"dropoff_after_pickup": 240_000},
+        "2020-05": {"dropoff_after_pickup": 260_000},
+    }
+    replayer = HistoricalStreamReplayer(
+        replay_config=ReplayConfig(
+            retrain_window=2,
+            aci_sample_cap=400,
+            gate_thresholds=GateThresholds(min_mae_improvement=0.05, min_coverage_80=0.70),
         )
+    )
+    res = replayer.run(
+        initial_champion=initial_champ,
+        val_df=va,
+        labeled_pool={"2019-01": tr, "2019-05": va},
+        deploy_frames={"2019-07": m_calm, "2020-04": m_shock1, "2020-05": m_shock2},
+        deploy_months=["2019-07", "2020-04", "2020-05"],
+        clean_counts=clean_counts,
+        ref_monthly_volume=6_800_000.0,
+        val_monthly_volumes=[6_700_000],
+    )
 
-    train_df = _make_frame(400, "2019-01-01")
-    val_df = _make_frame(200, "2019-05-01")
-    d_ok = _make_frame(200, "2019-10-01", dur_shift=0.0)
-    d_covid = _make_frame(200, "2020-04-01", dur_shift=5.5)
+    # Calm month should NOT trigger a false alarm.
+    assert res.monthly["2019-07"]["retrain_triggered"] is False
+    assert res.monthly["2019-07"]["challenger_trained"] is False
+
+    # April 2020 shock triggers volume + concept alarm, trains challenger, promotes it.
+    assert res.monthly["2020-04"]["vol_alarm"] is True
+    assert res.monthly["2020-04"]["retrain_triggered"] is True
+    assert res.monthly["2020-04"]["challenger_trained"] is True
+    assert res.monthly["2020-04"]["challenger_promoted"] is True
+
+    # Reference was reset upon promotion -> May 2020 volume ~260k vs 240k is NOT a volume shock!
+    assert res.monthly["2020-05"]["vol_alarm"] is False
+    assert res.monthly["2020-05"]["active_champion_version"] == "champion-1@2020-04"
+    assert res.summary["n_reference_resets"] == res.summary["n_promotions"]
+
+    # Promoted champion must dramatically beat the stale pre-shock champion on May 2020!
+    stale_preds = models.predict_minutes(initial_champ, m_shock2)
+    stale_may_mae = float(np.mean(np.abs(m_shock2["minutes"].to_numpy() - stale_preds)))
+    assert res.monthly["2020-05"]["mae"] < stale_may_mae - 1.5
+
+    # ACI tracks BOTH coverage and finite positive width.
+    assert res.summary["mean_aci_width_80"] > 0.0
+    assert 0.65 <= res.summary["mean_aci_coverage_80"] <= 0.95
+
+
+def test_run_v2_platform_stage_end_to_end(tmp_path: Path) -> None:
+    rng = np.random.default_rng(123)
+    train_df = _make_synthetic_month(rng, 500, "2019-01-01", dur_shift=0.0)
+    val_df = _make_synthetic_month(rng, 300, "2019-05-01", dur_shift=0.0)
+    d_ok = _make_synthetic_month(rng, 300, "2019-10-01", dur_shift=0.0)
+    d_covid = _make_synthetic_month(rng, 400, "2020-04-01", dur_shift=6.5)
 
     cfg = models.LGBMConfig(num_leaves=15, min_data_in_leaf=10)
     best = models.train_lgbm(train_df, val_df, cfg)
@@ -290,7 +351,6 @@ def test_run_v2_platform_stage_end_to_end(tmp_path: pytest.TempPathFactory) -> N
         ),
     }
 
-    out_dir = Path(str(tmp_path))
     res = run_v2_platform_stage(
         train_df=train_df,
         val_df=val_df,
@@ -302,17 +362,20 @@ def test_run_v2_platform_stage_end_to_end(tmp_path: pytest.TempPathFactory) -> N
         clean_counts=clean_counts,
         monthly_records=monthly_records,
         pol_results=pol_results,
-        out_dir=out_dir,
+        out_dir=tmp_path,
+        labeled_pool={"2019-01": train_df, "2019-05": val_df},
+        val_monthly_volumes=[6_700_000],
         smoke=True,
     )
-    assert res["streaming_dlq"]["dlq_quarantined"] == 20
-    assert res["feast_parity"]["parity_ok"] is True
+    assert res["schema_guard"]["quarantined_total"] == 20
     assert res["drift_v2"]["april_2020_vol_alarm"] is True
     assert res["drift_v2"]["april_2020_log_vol_shock"] > 3.0
-    assert res["canary_and_chaos"]["chaos_rolled_back"] is True
-    assert res["canary_and_chaos"]["healthy_final_weight_pct"] == 100
-    assert "static" in res["tco_ledger"] and "monthly" in res["tco_ledger"]
-    saved = json.loads((out_dir / "v2_platform_metrics.json").read_text())
-    assert saved["protocol"] == "ml-retraining-platform-v2"
-    assert config.FEATURE_COLUMNS
+    assert res["drift_v2"]["n_challengers_trained"] >= 1
+    assert res["aci_conformal"]["mean_aci_width_80"] > 0.0
+    assert set(res["hpo_and_gate"]["categorical_features"]) == set(config.CATEGORICAL_FEATURES)
+    assert "drift_v2" in res["tco_ledger"]
+    assert "feast_parity" not in res
+    assert "canary_and_chaos" not in res
 
+    saved = json.loads((tmp_path / "v2_platform_metrics.json").read_text())
+    assert saved["protocol"] == "ml-retraining-platform-v2"

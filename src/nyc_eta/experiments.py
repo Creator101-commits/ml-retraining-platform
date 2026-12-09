@@ -544,6 +544,9 @@ def run_experiment(
         monthly_records=monthly_records,
         pol_results=pol_results,
         out_dir=out_dir,
+        labeled_pool={m: feats[m] for m in train_months + val_months},
+        val_monthly_volumes=[int(pre_volume_n[m]) for m in val_months],
+        static_interval=interval,
         smoke=smoke,
     )
     log.mark("v2_platform", t0)
@@ -582,11 +585,12 @@ def run_experiment(
         "sample_per_month": sample_n,
         "web_export": web_export,
         "v2_platform_summary": {
-            "feast_parity_ok": v2_platform["feast_parity"]["parity_ok"],
-            "dlq_quarantined": v2_platform["streaming_dlq"]["dlq_quarantined"],
+            "schema_quarantined": v2_platform["schema_guard"]["quarantined_total"],
             "v2_retrains_triggered": v2_platform["drift_v2"]["n_retrains_triggered"],
+            "v2_promotions": v2_platform["drift_v2"]["n_promotions"],
+            "v2_mean_mae": v2_platform["drift_v2"]["mean_mae"],
             "mean_aci_coverage_80": v2_platform["aci_conformal"]["mean_aci_coverage_80"],
-            "chaos_rolled_back": v2_platform["canary_and_chaos"]["chaos_rolled_back"],
+            "mean_aci_width_80": v2_platform["aci_conformal"]["mean_aci_width_80"],
         },
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))

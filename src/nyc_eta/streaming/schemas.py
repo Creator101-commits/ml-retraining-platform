@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 FORBIDDEN_POST_TRIP_FIELDS = frozenset(
     {
@@ -42,7 +44,7 @@ class TripRequestEvent(BaseModel):
 
 
 class TripCompletedEvent(BaseModel):
-    """Delayed ground-truth dropoff event arriving on taxi.trips.completed."""
+    """Delayed ground-truth dropoff event arriving after trip completion."""
 
     trip_id: str = Field(..., min_length=1)
     pickup_zone: int = Field(..., ge=1, le=265)
@@ -53,11 +55,11 @@ class TripCompletedEvent(BaseModel):
 
 
 class PredictionEvent(BaseModel):
-    """Scored prediction emitted on taxi.predictions.scored."""
+    """Scored ETA prediction emitted by the stream replayer."""
 
     trip_id: str
     model_version: str
-    role: str  # "champion" or "canary"
+    role: str  # "champion" or "challenger"
     pred_minutes: float
     lower_minutes: float
     upper_minutes: float
@@ -66,11 +68,26 @@ class PredictionEvent(BaseModel):
 
 
 class DriftAlertEvent(BaseModel):
-    """Drift alarm emitted on taxi.alerts.drift."""
+    """Drift alarm emitted when a monitored deployment window breaches thresholds."""
 
     window_id: str
-    trigger_type: str  # "two_sided_volume", "covariate_psi", "concept_page_hinkley", "aci_coverage"
+    trigger_type: str
     severity: str
     metric_value: float
     threshold: float
     emitted_at: datetime
+
+
+def validate_request_batch(
+    raw_messages: Iterable[dict[str, Any]],
+) -> tuple[list[TripRequestEvent], list[dict[str, Any]]]:
+    """Validate booking-time trip requests; quarantine malformed or leaky payloads."""
+    valid: list[TripRequestEvent] = []
+    quarantined: list[dict[str, Any]] = []
+    for msg in raw_messages:
+        try:
+            ev = TripRequestEvent.model_validate(msg)
+            valid.append(ev)
+        except ValidationError as exc:
+            quarantined.append({"raw": dict(msg), "error": str(exc.errors()[0]["msg"])})
+    return valid, quarantined

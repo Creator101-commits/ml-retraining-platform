@@ -731,8 +731,17 @@ def main() -> None:
         v2_m = v2["drift_v2"]["monthly"]
         shocks = [v2_m[m]["log_volume_shock"] for m in months]
         bar_cols = [CORAL if v2_m[m]["vol_alarm"] else BLUE for m in months]
+        vol_thresh = float(
+            v2["drift_v2"].get("thresholds", {}).get("vol_log_threshold", 0.35)
+        )
         a5.bar(x, shocks, color=bar_cols, width=0.72, alpha=0.9)
-        a5.axhline(0.693, color=INK, ls="--", lw=1.1, label="2x shock threshold")
+        a5.axhline(
+            vol_thresh,
+            color=INK,
+            ls="--",
+            lw=1.1,
+            label=f"alarm threshold ({vol_thresh:.2f})",
+        )
         a5.axvline(covid_i - 0.5, color=GRAY, ls=":", lw=1.1)
         apr_i = months.index("2020-04")
         a5.annotate(
@@ -752,28 +761,45 @@ def main() -> None:
         a5.set_ylim(0, max(shocks) * 1.16)
         a5.legend(fontsize=7.5, loc="upper right")
 
-        # (f) Total Cost of Ownership (USD) & verified platform gates.
+        # (f) Total Cost of Ownership (USD) across static, monthly, v1 drift, and v2 policies.
         tco = v2["tco_ledger"]
-        pols = ["static", "monthly", "drift"]
-        costs = [float(tco[p]["total_cost_usd"]) / 1000.0 for p in pols]
-        pcols = [AMBER, BLUE, TEAL]
-        px = np.arange(len(pols))
+        pol_specs = [
+            ("static", "Static", AMBER),
+            ("monthly", "Monthly", BLUE),
+            ("drift", "Drift (v1)", GRAY),
+            ("drift_v2", "Drift (v2)", TEAL),
+        ]
+        active_specs = [(k, lbl, col) for k, lbl, col in pol_specs if k in tco]
+        costs = [float(tco[k]["total_cost_usd"]) / 1000.0 for k, _, _ in active_specs]
+        pcols = [col for _, _, col in active_specs]
+        plbls = [lbl for _, lbl, _ in active_specs]
+        px = np.arange(len(active_specs))
         a6.bar(px, costs, color=pcols, width=0.55)
-        for xi, c in zip(px, costs, strict=True):
-            a6.text(xi, c + 0.35, f"\\${c:.2f}k", ha="center", va="bottom",
-                    fontsize=8.5, color=INK)
+        for xi, (k, _, _), c in zip(px, active_specs, costs, strict=True):
+            n_ret = int(tco[k].get("n_retrains", 0))
+            a6.text(
+                xi,
+                c + 0.35,
+                f"\\${c:.2f}k\n({n_ret}x)",
+                ha="center",
+                va="bottom",
+                fontsize=7.5,
+                color=INK,
+            )
+        n_prom = int(v2["drift_v2"].get("n_promotions", 0))
+        n_trig = int(v2["drift_v2"].get("n_retrains_triggered", 0))
         a6.text(
-            0.5, 0.94,
-            "Feast skew = 0.0, DLQ = 100%, Chaos rollback = PASS",
+            0.5, 0.95,
+            f"v2 champion-challenger: {n_trig} retrains, {n_prom} promotions",
             transform=a6.transAxes, ha="center", va="top",
-            fontsize=7.3, color=TICK_LABEL,
+            fontsize=7.4, color=TICK_LABEL,
         )
         style(
-            a6, "f", "30-month TCO & platform gates",
+            a6, "f", "30-month TCO & retraining frequency",
             xlabel="retraining policy", ylabel="total cost (\\$k USD)",
         )
-        cat(a6, "x", px, ["Static", "Monthly", "Drift (v2)"])
-        a6.set_ylim(0, max(costs) * 1.38)
+        cat(a6, "x", px, plbls)
+        a6.set_ylim(0, max(costs) * 1.42)
 
     finish(fig, OUT)
 

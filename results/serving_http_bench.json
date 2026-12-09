@@ -1,0 +1,75 @@
+{
+  "transport": "tcp_http",
+  "server": "uvicorn",
+  "base_url": "http://127.0.0.1:63557",
+  "health": {
+    "status": "ok",
+    "model_version": "4c43a1203918fd026c388eba9a47f11358aafbc8",
+    "model_alias": "champion",
+    "trained_through": "2021-12",
+    "n_zones": 265
+  },
+  "config": {
+    "n_requests": 600,
+    "warmup_requests": 20,
+    "concurrency": 8,
+    "seed": 42
+  },
+  "throughput": {
+    "total_elapsed_s": 1.633,
+    "qps": 367.42
+  },
+  "latency_ms": {
+    "mean": 21.54,
+    "p50": 21.938,
+    "p95": 26.098,
+    "p99": 29.092,
+    "max": 33.317
+  },
+  "errors": {
+    "count": 0,
+    "error_rate": 0.0,
+    "status_counts": {
+      "200": 600
+    }
+  },
+  "predictions": {
+    "n_scored": 600,
+    "mean_minutes": 34.547,
+    "p50_minutes": 32.66,
+    "p95_minutes": 61.276,
+    "mean_interval_80_width_minutes": 27.101
+  },
+  "prometheus_scrape": {
+    "status_code": 200,
+    "content_type": "text/plain; version=1.0.0; charset=utf-8",
+    "predict_requests_200": 620.0,
+    "predict_http_errors": 0.0,
+    "total_http_requests": 624.0,
+    "total_http_errors": 1.0,
+    "latency_observations_predict": 620.0,
+    "prediction_observations": 620.0,
+    "interval_width_observations": 620.0,
+    "model_info_labels": {
+      "model_alias": "champion",
+      "model_version": "4c43a1203918fd026c388eba9a47f11358aafbc8",
+      "trained_through": "2021-12"
+    },
+    "metric_families_present": [
+      "nyc_eta_http_error_rate",
+      "nyc_eta_http_errors",
+      "nyc_eta_http_errors_created",
+      "nyc_eta_http_requests",
+      "nyc_eta_http_requests_created",
+      "nyc_eta_model_info",
+      "nyc_eta_model_val_mae_minutes",
+      "nyc_eta_prediction_interval_width_minutes",
+      "nyc_eta_prediction_interval_width_minutes_created",
+      "nyc_eta_prediction_minutes",
+      "nyc_eta_prediction_minutes_created",
+      "nyc_eta_request_latency_seconds",
+      "nyc_eta_request_latency_seconds_created"
+    ]
+  },
+  "bundle_dir": "results/model_bundle"
+}

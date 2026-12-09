@@ -35,6 +35,17 @@ class AdaptiveConformalPredictor:
             init[-self.window_size :].tolist(), maxlen=self.window_size
         )
 
+    def reset_residuals(
+        self, calibration_residuals: np.ndarray, *, reset_alpha: bool = False
+    ) -> None:
+        """Recalibrate sliding residual buffer after a new champion is promoted."""
+        init = np.asarray(calibration_residuals, dtype=np.float64).ravel()
+        self._residuals = deque(
+            init[-self.window_size :].tolist(), maxlen=self.window_size
+        )
+        if reset_alpha:
+            self.alpha_t = self.alpha_target
+
     def current_q(self) -> float:
         if not self._residuals:
             return 0.5

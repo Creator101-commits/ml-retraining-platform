@@ -1,19 +1,8 @@
-"""Canary routing, Prometheus exporter, and automated SLO rollback controller."""
+"""Live HTTP serving benchmark and Prometheus metric scraping utilities."""
 
-from nyc_eta.serving.canary import (
-    CanaryAction,
-    CanaryController,
-    CanaryMetricsSnapshot,
-    CanarySLO,
-    PlatformMetricsExporter,
-    route_traffic,
-)
+from nyc_eta.serving.http_bench import parse_prometheus_metrics, run_http_benchmark
 
 __all__ = [
-    "CanaryAction",
-    "CanaryController",
-    "CanaryMetricsSnapshot",
-    "CanarySLO",
-    "PlatformMetricsExporter",
-    "route_traffic",
+    "parse_prometheus_metrics",
+    "run_http_benchmark",
 ]

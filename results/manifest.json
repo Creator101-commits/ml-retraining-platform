@@ -1,29 +1,29 @@
 {
   "protocol": "nyc-taxi-eta-v1",
-  "git_sha": "cb3e83e1dabdd8e509de3c69709f060f8ae7932cf7aeb2f3dd1214adecc68a49",
+  "git_sha": "4c43a1203918fd026c388eba9a47f11358aafbc8",
   "smoke": false,
   "ordering_ok": true,
-  "card_write_epoch": 1796655183.000859,
-  "first_deploy_read_epoch": 1796655183.0015287,
+  "card_write_epoch": 1796828197.2485168,
+  "first_deploy_read_epoch": 1796828197.249159,
   "timings_s": {
-    "zones": 1.25,
-    "osm_graph": 0.88,
+    "zones": 1.52,
+    "osm_graph": 0.19,
     "distances": 0.12,
-    "download_pre": 10.66,
-    "features_pre": 21.55,
-    "model_grid": 635.12,
-    "drift_val": 50.81,
-    "download_deploy": 26.24,
-    "features_deploy": 105.12,
-    "deploy_eval": 518.14,
-    "policies": 2661.2,
-    "bootstrap": 1.2,
-    "shap": 438.11,
-    "served_model": 32.84,
-    "web_export": 100.98,
-    "v2_platform": 420.12
+    "download_pre": 12.65,
+    "features_pre": 22.13,
+    "model_grid": 613.8,
+    "drift_val": 51.62,
+    "download_deploy": 57.98,
+    "features_deploy": 108.0,
+    "deploy_eval": 518.1,
+    "policies": 2756.57,
+    "bootstrap": 1.21,
+    "shap": 496.38,
+    "served_model": 32.36,
+    "web_export": 97.44,
+    "v2_platform": 1671.64
   },
-  "total_s": 5056.31,
+  "total_s": 6472.94,
   "files": [
     {
       "url": "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv",
@@ -524,7 +524,7 @@
       "min_data_in_leaf": 50,
       "best_iteration": 1535,
       "cap_bound": false,
-      "val_mae": 3.6670945750976047
+      "val_mae": 3.667094575097512
     },
     {
       "num_leaves": 63,
@@ -2137,7 +2137,7 @@
     },
     "monthly": {
       "monthly_mae": {
-        "2019-07": 3.452847069321005,
+        "2019-07": 3.4528470677393925,
         "2019-08": 3.312536910451996,
         "2019-09": 3.761212281942895,
         "2019-10": 3.675667855379251,
@@ -2168,7 +2168,7 @@
         "2021-11": 3.607365351906602,
         "2021-12": 3.608827636982138
       },
-      "mean_mae": 3.261529425890044,
+      "mean_mae": 3.2615294258373235,
       "n_retrains": 30,
       "retrain_months": [
         "2019-07",
@@ -2276,10 +2276,10 @@
         "ci_high": 3.320757762622868
       },
       "monthly": {
-        "point": 3.261529425890044,
-        "boot_mean": 3.2615622968272584,
-        "ci_low": 3.238406292291792,
-        "ci_high": 3.2865909656051997
+        "point": 3.2615294258373235,
+        "boot_mean": 3.261562296775107,
+        "ci_low": 3.238406292189897,
+        "ci_high": 3.286590965537296
       },
       "static": {
         "point": 3.7012515940437343,
@@ -2290,10 +2290,10 @@
     },
     "diffs": {
       "monthly-static": {
-        "point": -0.43972216815369025,
-        "boot_mean": -0.4399321419565674,
-        "ci_low": -0.4560251532817975,
-        "ci_high": -0.42323897253867276,
+        "point": -0.43972216820641075,
+        "boot_mean": -0.439932142008719,
+        "ci_low": -0.4560251533051473,
+        "ci_high": -0.42323897262155574,
         "share_below_zero": 1.0
       },
       "drift-static": {
@@ -2304,10 +2304,10 @@
         "share_below_zero": 1.0
       },
       "drift-monthly": {
-        "point": 0.03342739867489675,
-        "boot_mean": 0.033362186256973014,
-        "ci_low": 0.02758197004494156,
-        "ci_high": 0.03895887727376461,
+        "point": 0.03342739872761724,
+        "boot_mean": 0.033362186309124665,
+        "ci_low": 0.027581970057128334,
+        "ci_high": 0.03895887728145994,
         "share_below_zero": 0.0
       }
     },
@@ -2534,16 +2534,17 @@
     },
     "files": {
       "zones.geojson": 370470,
-      "drift.json": 11619,
+      "drift.json": 11620,
       "trips.json": 320334,
       "routes.json": 627656
     }
   },
   "v2_platform_summary": {
-    "feast_parity_ok": true,
-    "dlq_quarantined": 20,
-    "v2_retrains_triggered": 30,
-    "mean_aci_coverage_80": 0.8000249999999999,
-    "chaos_rolled_back": true
+    "schema_quarantined": 20,
+    "v2_retrains_triggered": 15,
+    "v2_promotions": 12,
+    "v2_mean_mae": 3.3861231900755273,
+    "mean_aci_coverage_80": 0.8000083333333332,
+    "mean_aci_width_80": 11.762748750933914
   }
 }

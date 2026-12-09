@@ -30,11 +30,16 @@ RUN uv sync --locked --no-dev
 COPY web/dist ./web/dist
 COPY results/model_bundle ./model_bundle
 
-ENV NYC_ETA_BUNDLE=/app/model_bundle \
+ENV NYC_ETA_MODEL_DIR=/app/model_bundle \
+    NYC_ETA_BUNDLE=/app/model_bundle \
+    NYC_ETA_MODEL_ALIAS=champion \
     NYC_ETA_WEB=/app/web/dist \
+    PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc \
     PATH="/app/.venv/bin:$PATH"
+
+RUN mkdir -p /tmp/prometheus_multiproc
 
 EXPOSE 8000
 
-# /health and /predict are exercised by the CI docker job.
-CMD ["nyc-eta", "serve", "--host", "0.0.0.0", "--port", "8000"]
+# /health, /metrics, and /predict are served by the FastAPI application.
+CMD ["uvicorn", "nyc_eta.service:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

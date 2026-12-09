@@ -1,49 +1,26 @@
 services:
-  redpanda:
-    image: redpandadata/redpanda:v24.2.5
-    command:
-      - redpanda
-      - start
-      - --overprovisioned
-      - --smp
-      - "1"
-      - --memory
-      - 512M
-      - --kafka-addr
-      - PLAINTEXT://0.0.0.0:9092
-      - --advertise-kafka-addr
-      - PLAINTEXT://redpanda:9092
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    environment:
+      NYC_ETA_MODEL_DIR: /app/results/model_bundle
+      NYC_ETA_BUNDLE: /app/results/model_bundle
+      NYC_ETA_MODEL_ALIAS: champion
+      PROMETHEUS_MULTIPROC_DIR: /tmp/prometheus_multiproc
     ports:
-      - "9092:9092"
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-  mlflow:
-    image: ghcr.io/mlflow/mlflow:v2.16.2
-    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000"]
-    ports:
-      - "5000:5000"
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
   prometheus:
     image: prom/prometheus:v2.54.1
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
       - "9090:9090"
-  grafana:
-    image: grafana/grafana:11.2.0
-    ports:
-      - "3000:3000"
-  api:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.api
-    environment:
-      REDIS_URL: redis://redis:6379/0
-      KAFKA_BOOTSTRAP: redpanda:9092
-      MLFLOW_TRACKING_URI: http://mlflow:5000
-    ports:
-      - "8000:8000"
     depends_on:
-      - redis
-      - redpanda
+      - api
