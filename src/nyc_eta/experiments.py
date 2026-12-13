@@ -486,18 +486,6 @@ def run_experiment(
             "retrain_months": res.retrain_months,
         }
 
-    # --- paired day-cluster bootstrap over policy monthly MAE -----------
-    t0 = time.time()
-    ae_by_policy = {
-        name: {m: res.monthly_ae[m] for m in deploy_list
-               if m in res.monthly_ae}
-        for name, res in pol_results.items()
-    }
-    bootstrap = metrics.paired_day_cluster_bootstrap(
-        ae_by_policy, deploy_dates, n_boot=1000, seed=0
-    )
-    log.mark("bootstrap", t0)
-
     # --- SHAP global importance: pre-COVID vs April 2020 (full run) ------
     shap_report: dict[str, Any] = {"skipped": smoke}
     if not smoke and "2020-04" in feats:
@@ -517,22 +505,13 @@ def run_experiment(
         )
         log.mark("served_model", t0)
 
-    # --- web data export (always, incl. smoke) -----------------------------
-    t0 = time.time()
-    web_export = _export_web_data(
-        out_dir, zones_geojson, feats, deploy_signals,
-        monthly_records, deploy_months, graphml_path, zone_infos,
-        static_model=best, pol_results=pol_results,
-        thresholds=thresholds, val_mae=val_mae,
-        clean_counts=clean_counts,
-    )
-    log.mark("web_export", t0)
-
     # --- v2 production platform evaluation stage ---------------------------
     t0 = time.time()
     from nyc_eta.platform_v2_bench import run_v2_platform_stage  # noqa: PLC0415
 
+    replay_policy = policies.PolicyResult("drift_v2")
     v2_platform = run_v2_platform_stage(
+        replay_policy=replay_policy,
         train_df=train_df,
         val_df=val_df,
         val_pred_min=val_pred_min,
@@ -550,6 +529,24 @@ def run_experiment(
         smoke=smoke,
     )
     log.mark("v2_platform", t0)
+    pol_results["drift_v2"] = replay_policy
+
+    t0 = time.time()
+    bootstrap = metrics.paired_day_cluster_bootstrap(
+        {name: res.monthly_ae for name, res in pol_results.items()},
+        deploy_dates, n_boot=1000, seed=0,
+    )
+    log.mark("bootstrap", t0)
+
+    t0 = time.time()
+    web_export = _export_web_data(
+        out_dir, zones_geojson, feats, deploy_signals,
+        monthly_records, deploy_months, graphml_path, zone_infos,
+        static_model=best, pol_results=pol_results,
+        thresholds=thresholds, val_mae=val_mae,
+        clean_counts=clean_counts,
+    )
+    log.mark("web_export", t0)
 
     # --- manifest ----------------------------------------------------------
     ordering_ok = bool(card_write_epoch < first_deploy_read_epoch)

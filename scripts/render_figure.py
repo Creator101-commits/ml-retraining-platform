@@ -617,6 +617,16 @@ def main() -> None:
         ("baseline", {m: mm[m]["baseline_mae"] for m in months},
          GRAY, "zone-pair baseline", 1.1),
     ]
+    if v2 is not None:
+        replay = v2["drift_v2"]
+        v2_mae = {m: replay["monthly"][m]["mae"] for m in months}
+        series.append(("drift_v2", v2_mae, TEAL, "drift v2", 1.8))
+        for key, marker, label in (("retrain_months", "o", "v2 fit"),
+                                   ("promoted_months", "x", "v2 promotion")):
+            selected = replay[key]
+            a1.scatter([months.index(m) for m in selected], [v2_mae[m] for m in selected],
+                       marker=marker, color=INK if marker == "x" else TEAL,
+                       s=24, label=label, zorder=5)
     for _key, vals, color, label, lw in series:
         a1.plot(
             x, [vals[m] for m in months], color=color, lw=lw,
@@ -650,6 +660,12 @@ def main() -> None:
     order = ["monthly-static", "drift-static", "drift-monthly"]
     dlabels = ["monthly - static", "drift - static", "drift - monthly"]
     dcolors = [BLUE, TEAL, CORAL]
+    for ref in ("static", "monthly"):
+        key = f"drift_v2-{ref}"
+        if key in diffs:
+            order.append(key)
+            dlabels.append(f"drift v2 - {ref}")
+            dcolors.append(TEAL)
     ys = np.arange(len(order))[::-1]
     for y, key, color in zip(ys, order, dcolors, strict=True):
         d = diffs[key]

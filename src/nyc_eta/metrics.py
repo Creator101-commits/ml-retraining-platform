@@ -166,6 +166,8 @@ def paired_day_cluster_bootstrap(
         "monthly-static": ("monthly", "static"),
         "drift-static": ("drift", "static"),
         "drift-monthly": ("drift", "monthly"),
+        "drift_v2-static": ("drift_v2", "static"),
+        "drift_v2-monthly": ("drift_v2", "monthly"),
     }
     diffs: dict[str, dict[str, float]] = {}
     for name, (pa, pb) in diff_pairs.items():

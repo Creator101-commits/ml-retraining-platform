@@ -43,11 +43,12 @@ const PAD_T = 10;
 const PAD_B = 22;
 const MAX_MONTH_TICKS = 4;
 
-const POLICY_ORDER = ["static", "monthly", "drift"];
+const POLICY_ORDER = ["static", "monthly", "drift", "drift_v2"];
 const POLICY_COLORS: Record<string, string> = {
   static: "#ffd166",
   monthly: "#4cc2ff",
   drift: "#ff9e64",
+  drift_v2: "#57dfac",
 };
 const COVID_MONTH = "2020-03";
 

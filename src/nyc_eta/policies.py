@@ -8,6 +8,7 @@ The static policy never retrains.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -43,6 +44,7 @@ class PolicyResult:
     monthly_ae: dict[str, np.ndarray] = field(default_factory=dict)
     n_retrains: int = 0
     retrain_months: list[str] = field(default_factory=list)
+    retrain_wall_seconds: float = 0.0
 
 
 def _window_months(months: list[str], t: str) -> list[str]:
@@ -94,7 +96,9 @@ def simulate_policies(
         if win:
             train_df = pd.concat([labeled_available[m] for m in win],
                                  ignore_index=True)
+            start = time.perf_counter()
             monthly_model = fit_fn(train_df)
+            results["monthly"].retrain_wall_seconds += time.perf_counter() - start
             results["monthly"].n_retrains += 1
             results["monthly"].retrain_months.append(t)
         p_monthly = predict_fn(monthly_model, feats)
@@ -117,7 +121,9 @@ def simulate_policies(
         if alarm_prev:
             train_df = pd.concat([labeled_available[m] for m in win],
                                  ignore_index=True)
+            start = time.perf_counter()
             drift_model = fit_fn(train_df)
+            results["drift"].retrain_wall_seconds += time.perf_counter() - start
             results["drift"].n_retrains += 1
             results["drift"].retrain_months.append(t)
         p_drift = predict_fn(drift_model, feats)

@@ -54,6 +54,7 @@ def run_v2_platform_stage(
     monthly_records: dict[str, dict[str, Any]],
     pol_results: dict[str, PolicyResult],
     out_dir: Path,
+    replay_policy: PolicyResult | None = None,
     labeled_pool: dict[str, pd.DataFrame] | None = None,
     val_monthly_volumes: list[int] | None = None,
     static_interval: ConformalInterval | None = None,
@@ -124,7 +125,8 @@ def run_v2_platform_stage(
     for pname, pres in pol_results.items():
         maes_p = [float(pres.monthly_mae[m]) for m in deploy_months if m in pres.monthly_mae]
         tco_by_policy[pname] = compute_policy_tco(
-            pname, maes_p, n_retrains=pres.n_retrains
+            pname, maes_p, n_retrains=pres.n_retrains,
+            retrain_wall_seconds=pres.retrain_wall_seconds,
         ).to_dict()
 
     v2_maes = [float(replay.monthly_mae[m]) for m in deploy_months if m in replay.monthly_mae]
@@ -135,6 +137,12 @@ def run_v2_platform_stage(
         retrain_wall_seconds=float(replay.summary["total_retrain_wall_seconds"]),
     ).to_dict()
 
+    if replay_policy is not None:
+        replay_policy.monthly_mae = replay.monthly_mae
+        replay_policy.monthly_ae = replay.monthly_ae
+        replay_policy.retrain_months = replay.summary["retrain_months"]
+        replay_policy.n_retrains = replay.summary["n_challengers_trained"]
+        replay_policy.retrain_wall_seconds = replay.summary["total_retrain_wall_seconds"]
     v2_payload: dict[str, Any] = {
         "protocol": "ml-retraining-platform-v2",
         "smoke": smoke,
