@@ -243,9 +243,9 @@ def run_http_benchmark(
     bundle_dir: Path = Path("results/model_bundle"),
     *,
     out_path: Path | None = None,
-    n_requests: int = 300,
+    n_requests: int = 600,
     warmup_requests: int = 20,
-    concurrency: int = 10,
+    concurrency: int = 8,
     startup_timeout_s: float = 25.0,
     seed: int = 42,
     model_alias: str = "champion",
@@ -324,9 +324,9 @@ def main(argv: list[str] | None = None) -> None:
         default=Path("results/serving_http_bench.json"),
         help="Path to write JSON benchmark output.",
     )
-    parser.add_argument("--n-requests", type=int, default=300)
+    parser.add_argument("--n-requests", type=int, default=600)
     parser.add_argument("--warmup", type=int, default=20)
-    parser.add_argument("--concurrency", type=int, default=10)
+    parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
 

@@ -8,6 +8,8 @@ rejected by ``assert_no_leakage``.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 import pandas as pd
 from pandas.tseries.holiday import USFederalHolidayCalendar
@@ -28,8 +30,9 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return float(2 * r * np.arcsin(np.sqrt(a)))
 
 
-def holiday_dates() -> set[pd.Timestamp]:
-    return set(HOLIDAY_CALENDAR.holidays(start="2018-01-01", end="2023-12-31"))
+@lru_cache(maxsize=64)
+def holiday_dates(year: int) -> frozenset[pd.Timestamp]:
+    return frozenset(HOLIDAY_CALENDAR.holidays(start=f"{year}-01-01", end=f"{year}-12-31"))
 
 
 class FeatureBuilder:
@@ -49,7 +52,6 @@ class FeatureBuilder:
     ) -> None:
         self.zone_infos = zone_infos
         self.road_km = road_km or {}
-        self._holidays = sorted(holiday_dates())
 
     def _borough(self, zone_id: int) -> str:
         info = self.zone_infos.get(zone_id)
@@ -102,7 +104,7 @@ class FeatureBuilder:
             "road_km": road,
             "pickup_hour": int(ts.hour),
             "pickup_dow": int(ts.day_of_week),
-            "is_holiday": int(pd.Timestamp(ts.date()) in self._holidays),
+            "is_holiday": int(pd.Timestamp(ts.date()) in holiday_dates(ts.year)),
         }
 
     def build_frame(self, trips: pd.DataFrame) -> pd.DataFrame:
@@ -149,7 +151,9 @@ class FeatureBuilder:
 
         df["pickup_hour"] = df["pickup"].dt.hour.astype(int)
         df["pickup_dow"] = df["pickup"].dt.day_of_week.astype(int)
-        df["is_holiday"] = df["pickup"].dt.normalize().isin(self._holidays).astype(int)
+        years = df["pickup"].dt.year.dropna().unique()
+        holidays = [day for year in years for day in holiday_dates(int(year))]
+        df["is_holiday"] = df["pickup"].dt.normalize().isin(holidays).astype(int)
 
         categorical_columns(df)
         return df

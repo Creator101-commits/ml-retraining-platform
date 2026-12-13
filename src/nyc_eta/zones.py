@@ -115,20 +115,16 @@ def load_zone_shapes(zip_path: Path) -> dict[int, dict[str, Any]]:
     zones: dict[int, dict[str, Any]] = {}
     for sr in reader.iterShapeRecords():
         loc_id = int(sr.record[id_idx])
-        parts = []
-        if sr.shape.parts:
-            for i, start in enumerate(sr.shape.parts):
-                end = (
-                    sr.shape.parts[i + 1]
-                    if i + 1 < len(sr.shape.parts)
-                    else len(sr.shape.points)
-                )
-                ring = _ring(sr.shape.points[start:end])
-                if ring:
-                    parts.append(ring)
-        else:
-            parts = [_ring(sr.shape.points)]
-        zones[loc_id] = {"rings": parts}
+        # Let pyshp assign interior rings to their containing exterior before projection.
+        geometry = sr.shape.__geo_interface__
+        multi = geometry["type"] == "MultiPolygon"
+        polygons = geometry["coordinates"] if multi else [geometry["coordinates"]]
+        projected = [[_ring(ring) for ring in polygon] for polygon in polygons]
+        zones[loc_id] = {
+            "rings": [ring for polygon in projected for ring in polygon],
+            "geometry": {"type": geometry["type"],
+                         "coordinates": projected if multi else projected[0]},
+        }
     return zones
 
 
@@ -165,15 +161,7 @@ def build_zone_table(
                 "lon": lon,
             }
         )
-        geom = {
-            "type": "Polygon",
-            "coordinates": [
-                [[x, y] for x, y in ring] for ring in rings[:1]
-            ]
-            + [
-                [[x, y] for x, y in ring] for ring in rings[1:]
-            ],
-        } if rings else {"type": "Polygon", "coordinates": []}
+        geom = shape.get("geometry", {"type": "Polygon", "coordinates": []})
         features.append(
             {
                 "type": "Feature",

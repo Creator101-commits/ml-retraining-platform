@@ -55,9 +55,9 @@ def bench(
         Path("results/model_bundle"), envvar=["NYC_ETA_MODEL_DIR", "NYC_ETA_BUNDLE"]
     ),
     out: Path = typer.Option(Path("results/serving_http_bench.json")),
-    n_requests: int = 300,
+    n_requests: int = 600,
     warmup: int = 20,
-    concurrency: int = 10,
+    concurrency: int = 8,
 ) -> None:
     """Benchmark a live uvicorn HTTP server over TCP and scrape /metrics."""
     from nyc_eta.serving.http_bench import run_http_benchmark

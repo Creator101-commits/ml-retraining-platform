@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from nyc_eta import config
+
 FORBIDDEN_POST_TRIP_FIELDS = frozenset(
     {
         "tpep_dropoff_datetime",
@@ -28,8 +30,8 @@ class TripRequestEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     trip_id: str = Field(..., min_length=1)
-    pickup_zone: int = Field(..., ge=1, le=265)
-    dropoff_zone: int = Field(..., ge=1, le=265)
+    pickup_zone: int = Field(..., ge=config.VALID_ZONE_MIN, le=config.VALID_ZONE_MAX)
+    dropoff_zone: int = Field(..., ge=config.VALID_ZONE_MIN, le=config.VALID_ZONE_MAX)
     pickup_datetime: datetime
     passenger_count: int = Field(1, ge=1, le=6)
 
@@ -47,8 +49,8 @@ class TripCompletedEvent(BaseModel):
     """Delayed ground-truth dropoff event arriving after trip completion."""
 
     trip_id: str = Field(..., min_length=1)
-    pickup_zone: int = Field(..., ge=1, le=265)
-    dropoff_zone: int = Field(..., ge=1, le=265)
+    pickup_zone: int = Field(..., ge=config.VALID_ZONE_MIN, le=config.VALID_ZONE_MAX)
+    dropoff_zone: int = Field(..., ge=config.VALID_ZONE_MIN, le=config.VALID_ZONE_MAX)
     pickup_datetime: datetime
     dropoff_datetime: datetime
     actual_minutes: float = Field(..., gt=0.0, le=300.0)

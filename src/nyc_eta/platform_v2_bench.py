@@ -106,8 +106,14 @@ def run_v2_platform_stage(
         n_trials=3 if smoke else 10,
         seed=42,
     )
+    gate_rows = va_sub.iloc[hpo_res["eval_start"]:]
+    errors = np.abs(gate_rows["minutes"].to_numpy() - models.predict_minutes(best, gate_rows))
     gate_verdict = evaluate_champion_vs_challenger(
-        champion_mae=float(best.val_mae),
+        champion_mae=float(errors.mean()),
+        champion_rmse=float(np.sqrt(np.mean(errors ** 2))),
+        champion_p90_error=float(np.percentile(errors, 90)),
+        challenger_rmse=float(hpo_res["val_rmse"]),
+        challenger_p90_error=float(hpo_res["val_p90_error"]),
         challenger_mae=float(hpo_res["best_val_mae"]),
         challenger_coverage_80=float(hpo_res["val_coverage_80"]),
         challenger_p99_ms=float(hpo_res["val_p99_inference_ms"]),
@@ -166,6 +172,9 @@ def run_v2_platform_stage(
             "covid_shock_static_width_80": replay.summary["covid_shock_static_width_80"],
         },
         "hpo_and_gate": {
+            "n_gate": len(gate_rows),
+            "n_cal": hpo_res["n_cal"],
+            "champion_mae": float(errors.mean()),
             "best_val_mae": hpo_res["best_val_mae"],
             "val_rmse": hpo_res["val_rmse"],
             "val_p90_error": hpo_res["val_p90_error"],

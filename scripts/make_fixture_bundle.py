@@ -78,7 +78,7 @@ def _synthetic_frame(n: int = 400, seed: int = 0) -> pd.DataFrame:
     pu = rng.integers(1, N_ZONES + 1, n)
     do = rng.integers(1, N_ZONES + 1, n)
     base = pd.Timestamp("2019-01-15 08:00")
-    pickup = [base + pd.Timedelta(minutes=int(m)) for m in rng.integers(0, 600, n)]
+    pickup = base + pd.to_timedelta(rng.integers(0, 600, n), unit="min")
     dist = np.array([
         abs(infos[int(p)].lat - infos[int(d)].lat)
         + abs(infos[int(p)].lon - infos[int(d)].lon)

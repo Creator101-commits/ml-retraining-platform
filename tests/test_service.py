@@ -7,11 +7,13 @@ import zipfile
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import shapefile
 from fastapi.testclient import TestClient
 
 from nyc_eta import config, models
+from nyc_eta.features import holiday_dates
 from nyc_eta.routing import save_distance_table
 from nyc_eta.service import create_app
 
@@ -110,6 +112,11 @@ def client(bundle, tmp_path) -> TestClient:
     return TestClient(app)
 
 
+def test_future_federal_holiday() -> None:
+    assert pd.Timestamp("2027-01-01") in holiday_dates(2027)
+    assert pd.Timestamp("2027-01-04") not in holiday_dates(2027)
+
+
 class TestService:
     def test_health(self, client):
         r = client.get("/health")
@@ -135,6 +142,15 @@ class TestService:
         assert body["model_version"] == "fixture-sha"
         assert body["val_mae"] == 4.0
         assert body["trained_through"] == "2021-12"
+
+    @pytest.mark.parametrize("extra", ["trip_distance", "fare_amount", "dropoff_datetime"])
+    def test_post_trip_fields_are_rejected(self, client, extra):
+        response = client.post("/predict", json={
+            "pickup_zone_id": 1, "dropoff_zone_id": 2,
+            "pickup_datetime": "2019-07-04T08:30:00", extra: 1,
+        })
+        assert response.status_code == 422
+        assert response.json()["detail"][0]["type"] == "extra_forbidden"
 
     def test_predict_ok(self, client):
         r = client.post("/predict", json={
@@ -258,4 +274,3 @@ class TestService:
         assert res["prometheus_scrape"]["predict_requests_200"] == pytest.approx(24.0)
         assert res["prometheus_scrape"]["predict_http_errors"] == pytest.approx(0.0)
         assert res["prometheus_scrape"]["prediction_observations"] == pytest.approx(24.0)
-

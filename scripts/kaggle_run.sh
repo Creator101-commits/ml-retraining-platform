@@ -9,6 +9,11 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
+if [[ -n "$(git status --porcelain)" ]] || ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+  echo "Benchmark requires a clean Git checkout at a committed revision." >&2
+  exit 1
+fi
+
 KAGGLE_BIN="${KAGGLE_BIN:-$HOME/.local/bin/kaggle}"
 PROPAGATION_WAIT="${KAGGLE_PROPAGATION_WAIT:-300}"
 SMOKE=0
@@ -106,6 +111,7 @@ echo "downloading kernel output to $OUT_DIR"
 
 # Guard against the dataset-version race: the run must reflect HEAD.
 MANIFEST="$OUT_DIR/benchmark/manifest.json"
+[[ -f "$MANIFEST" ]] || { echo "Missing benchmark manifest: $TERMINAL" >&2; exit 1; }
 if [ -f "$MANIFEST" ]; then
   RUN_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("git_sha",""))' "$MANIFEST")"
   if [ "$RUN_SHA" != "$SHA" ]; then

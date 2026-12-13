@@ -7,7 +7,6 @@ services:
       NYC_ETA_MODEL_DIR: /app/results/model_bundle
       NYC_ETA_BUNDLE: /app/results/model_bundle
       NYC_ETA_MODEL_ALIAS: champion
-      PROMETHEUS_MULTIPROC_DIR: /tmp/prometheus_multiproc
     ports:
       - "8000:8000"
     healthcheck:

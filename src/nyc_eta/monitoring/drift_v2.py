@@ -54,6 +54,17 @@ def population_stability_index(
     return float(np.sum((cp - rp) * np.log(cp / rp)))
 
 
+def categorical_psi(ref: np.ndarray, cur: np.ndarray) -> float:
+    """Use union categories, including unseen zones, with half-count smoothing."""
+    if not len(ref) or not len(cur):
+        raise ValueError("PSI requires nonempty samples")
+    _, ids = np.unique(np.concatenate((ref, cur)), return_inverse=True)
+    n = int(ids.max()) + 1
+    p = (np.bincount(ids[:len(ref)], minlength=n) + 0.5) / (len(ref) + n / 2)
+    q = (np.bincount(ids[len(ref):], minlength=n) + 0.5) / (len(cur) + n / 2)
+    return float(np.sum((q - p) * np.log(q / p)))
+
+
 def compute_daily_mae_series(
     abs_residuals: np.ndarray,
     timestamps: pd.Series | np.ndarray | None = None,
@@ -218,6 +229,7 @@ class DriftReferenceState:
     min_aci_coverage: float = 0.75
     reference_version: str = "champion-0"
     n_resets: int = 0
+    categorical_count: int = 0
 
     @classmethod
     def from_validation(
@@ -229,6 +241,7 @@ class DriftReferenceState:
         ref_monthly_volume: float,
         ref_feature_matrix: np.ndarray,
         val_monthly_volumes: list[int] | None = None,
+        categorical_count: int = 0,
         vol_log_threshold_floor: float = 0.40,
         psi_threshold_floor: float = 0.20,
         wasserstein_threshold_floor: float = 1.0,
@@ -269,6 +282,7 @@ class DriftReferenceState:
             min_aci_coverage=float(min_aci_coverage),
             reference_version=reference_version,
             n_resets=0,
+            categorical_count=categorical_count,
         )
 
     def standardize_daily_maes(self, daily_maes: np.ndarray) -> np.ndarray:
@@ -324,7 +338,9 @@ class DriftReferenceState:
         w_dist = float(wasserstein_distance(self.ref_preds, cur_preds))
         n_cols = min(self.ref_feature_matrix.shape[1], cur_features.shape[1])
         psis = [
-            population_stability_index(self.ref_feature_matrix[:, j], cur_features[:, j])
+            (categorical_psi if j < self.categorical_count else population_stability_index)(
+                self.ref_feature_matrix[:, j], cur_features[:, j]
+            )
             for j in range(n_cols)
         ]
         max_psi = float(max(psis)) if psis else 0.0

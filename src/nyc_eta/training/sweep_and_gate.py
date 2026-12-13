@@ -199,6 +199,10 @@ def run_hpo_sweep(
     """
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     y_tr_log = log1p_target(y_train_minutes)
+    if len(X_val) < 6 or len(X_val) != len(y_val_minutes):
+        raise ValueError("need aligned tuning, calibration and evaluation data")
+    tune_end = len(X_val) // 3
+    eval_start = 2 * len(X_val) // 3
     y_va_log = log1p_target(y_val_minutes)
     cat_cols = [c for c in X_train.columns if str(X_train[c].dtype) == "category"]
     trials_log: list[dict[str, Any]] = []
@@ -226,10 +230,10 @@ def run_hpo_sweep(
         train_s = time.perf_counter() - t0
 
         t1 = time.perf_counter()
-        pred_log = np.asarray(model.predict(X_val), dtype=np.float64)
-        pred_ms = (time.perf_counter() - t1) * 1000.0 / max(len(X_val), 1)
+        pred_log = np.asarray(model.predict(X_val.iloc[:tune_end]), dtype=np.float64)
+        pred_ms = (time.perf_counter() - t1) * 1000.0 / tune_end
         pred_min = expm1_pred(pred_log)
-        mae = float(np.mean(np.abs(y_val_minutes - pred_min)))
+        mae = float(np.mean(np.abs(y_val_minutes[:tune_end] - pred_min)))
         trials_log.append(
             {
                 "trial": trial.number,
@@ -260,15 +264,20 @@ def run_hpo_sweep(
     )
     val_pred_min = expm1_pred(np.asarray(best_model.predict(X_val), dtype=np.float64))
     p99_ms = measure_inference_p99_ms(best_model.predict, X_val, n_samples=40)
-    interval = fit_conformal(y_val_minutes, val_pred_min, alpha=0.20)
+    interval = fit_conformal(
+        y_val_minutes[tune_end:eval_start], val_pred_min[tune_end:eval_start], alpha=0.20
+    )
     eval_m = evaluate_predictions(
-        y_val_minutes,
-        val_pred_min,
+        y_val_minutes[eval_start:],
+        val_pred_min[eval_start:],
         interval=interval,
         p99_inference_ms=p99_ms,
     )
     return {
         "best_params": best_params,
+        "eval_start": eval_start,
+        "n_cal": eval_start - tune_end,
+        "n_eval": len(X_val) - eval_start,
         "best_val_mae": float(eval_m.mae),
         "val_rmse": float(eval_m.rmse),
         "val_p90_error": float(eval_m.p90_error),

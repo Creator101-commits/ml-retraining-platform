@@ -160,13 +160,13 @@ def _audit_booking_schema(
         raw_events.append(
             {
                 "trip_id": f"stream-{i}",
-                "pickup_zone": max(1, min(265, pu)),
-                "dropoff_zone": max(1, min(265, do)),
+                "pickup_zone": pu,
+                "dropoff_zone": do,
                 "pickup_datetime": ts.to_pydatetime(),
             }
         )
     leaked_fields = ("fare_amount", "tpep_dropoff_datetime", "total_amount", "trip_distance")
-    for j in range(inject_leakage_n):
+    for j in range(inject_leakage_n if raw_events else 0):
         base_ev = dict(raw_events[j % max(len(raw_events), 1)])
         base_ev["trip_id"] = f"leak-{j}"
         base_ev[leaked_fields[j % len(leaked_fields)]] = 42.0
@@ -218,12 +218,16 @@ class HistoricalStreamReplayer:
         static_interval: ConformalInterval | None = None,
     ) -> ReplayResult:
         """Execute chronological stream replay with real drift-triggered champion-challenger."""
-        num_cols = list(config.NUMERIC_FEATURES)
+        def drift_features(frame: pd.DataFrame) -> np.ndarray:
+            # Hash labels, not frame-local category codes (which can be reordered).
+            columns = [pd.util.hash_pandas_object(frame[c].astype(str), index=False).to_numpy()
+                       for c in config.CATEGORICAL_FEATURES]
+            return np.column_stack([*columns, frame[config.NUMERIC_FEATURES].to_numpy(float)])
         val_preds = models.predict_minutes(initial_champion, val_df)
         val_y = val_df["minutes"].to_numpy(dtype=np.float64)
         val_abs_res = np.abs(val_y - val_preds)
         val_ts = val_df["pickup"] if "pickup" in val_df.columns else None
-        val_num = val_df[num_cols].to_numpy(dtype=np.float64)
+        val_num = drift_features(val_df)
 
         static_iv = (
             static_interval
@@ -237,6 +241,7 @@ class HistoricalStreamReplayer:
             ref_timestamps=val_ts,
             ref_monthly_volume=float(ref_monthly_volume),
             ref_feature_matrix=val_num,
+            categorical_count=len(config.CATEGORICAL_FEATURES),
             val_monthly_volumes=val_monthly_volumes,
             vol_log_threshold_floor=self.cfg.vol_log_threshold_floor,
             psi_threshold_floor=self.cfg.psi_threshold_floor,
@@ -319,6 +324,10 @@ class HistoricalStreamReplayer:
             step = max(1, len(order) // self.cfg.aci_sample_cap)
             idx_sub = order[::step][: self.cfg.aci_sample_cap]
 
+            matched_cov, matched_width = _static_interval_stats(
+                y_m[idx_sub], preds_champ[idx_sub], static_iv
+            )
+            peak_pickups = 0.0
             cov_flags: list[bool] = []
             aci_widths: list[float] = []
             has_pickup = "pickup" in df_m.columns
@@ -334,6 +343,8 @@ class HistoricalStreamReplayer:
                     ts_dt = pd.Timestamp(ts_arr[idx]).to_pydatetime()
                     z_int = int(pu_arr[idx])
                     congestion.record_pickup(z_int, ts_dt)
+                    snapshot = congestion.snapshot_features(z_int, ts_dt)
+                    peak_pickups = max(peak_pickups, snapshot["zone_pickups_15m"])
                     congestion.record_completed_eta(z_int, ts_dt, y_i)
 
             aci_cov_m = float(np.mean(cov_flags)) if cov_flags else float("nan")
@@ -352,7 +363,8 @@ class HistoricalStreamReplayer:
                 if adwin.update(float(raw_mae_val)):
                     adwin_fired = True
 
-            cur_num = df_m[num_cols].to_numpy(dtype=np.float64)
+            ph_max_stat_month = float(ph.max_stat)
+            cur_num = drift_features(df_m)
             ev = drift_state.evaluate_window(
                 preds_champ,
                 cur_volume=cleaned_n,
@@ -452,20 +464,25 @@ class HistoricalStreamReplayer:
 
                 if decision.promote:
                     promotion_count += 1
-                    champion = challenger
+                    started = time.perf_counter()
+                    champion = self.challenger_trainer(window_df, champion)
+                    refit_s = time.perf_counter() - started
+                    retrain_wall_s += refit_s
+                    total_retrain_wall_s += refit_s
                     champion_version = f"champion-{promotion_count}@{m}"
                     challenger_promoted = True
                     promoted_months.append(m)
 
                     # ONLY reset the drift reference window & detectors upon promotion!
-                    new_champ_month_pred = models.predict_minutes(champion, df_m)
-                    new_champ_abs_res = np.abs(y_m - new_champ_month_pred)
+                    # Out-of-fit reference: predictions made before the full-window refit.
+                    new_champ_month_pred = chall_eval_pred
+                    new_champ_abs_res = np.abs(eval_y - chall_eval_pred)
                     drift_state.reset_reference(
                         new_champ_month_pred,
                         float(cleaned_n),
-                        cur_num,
+                        drift_features(eval_df),
                         new_abs_residuals=new_champ_abs_res,
-                        new_timestamps=ts_m,
+                        new_timestamps=eval_df.get("pickup"),
                         reference_version=champion_version,
                     )
                     ph.reset()
@@ -485,6 +502,7 @@ class HistoricalStreamReplayer:
                         "window_months": win_months,
                         "trigger_reasons": trigger_reasons,
                         "train_rows": int(len(fit_df)),
+                        "refit_rows": len(window_df) if decision.promote else 0,
                         "cal_rows": int(len(cal_df)),
                         "eval_rows": int(len(eval_df)),
                         "retrain_wall_seconds": round(retrain_wall_s, 4),
@@ -506,7 +524,11 @@ class HistoricalStreamReplayer:
                 "cleaned_n": cleaned_n,
                 "daily_mae_mean": float(np.mean(daily_maes)) if len(daily_maes) else mae_m,
                 "daily_mae_z_max": float(np.max(daily_z)) if len(daily_z) else 0.0,
-                "ph_max_stat": float(ph.max_stat),
+                "ph_max_stat": ph_max_stat_month,
+                "matched_static_coverage_80": matched_cov,
+                "matched_static_mean_width_80": matched_width,
+                "aci_sample_n": len(idx_sub),
+                "sample_peak_zone_pickups_15m": peak_pickups,
                 "ph_fired": bool(ph_fired),
                 "adwin_fired": bool(adwin_fired),
                 "aci_coverage_80": aci_cov_m,

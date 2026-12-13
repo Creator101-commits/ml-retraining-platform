@@ -727,13 +727,14 @@ def _train_served_model(
         "distance_table": "distances.npz",
         "trained_through": "2021-12",
         "trained_months": config.SERVED_TRAIN_MONTHS,
-        "validation_months": config.VALIDATION_MONTHS,
-        "val_mae": float(best.val_mae),
+        "validation_months": config.SERVED_TRAIN_MONTHS,
+        "holdout_split": "random 20%, seed 0",
+        "val_mae": float(metrics.mae(hold_df["minutes"].to_numpy(), hold_pred)),
         "model_note": (
             "Served model trained on 2021-10..2021-12; predictions "
             "reflect late-2021 traffic patterns."
         ),
-        "confidence": config.CONFORMAL_ALPHA,
+        "confidence": round(1 - config.CONFORMAL_ALPHA, 6),
         "git_sha": git_sha,
         "clean_counts": counts,
     }

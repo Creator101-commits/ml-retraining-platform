@@ -32,11 +32,10 @@ PROJ_DIR = Path("/tmp/nyc_eta_project")
 KERNEL_DEPS = [
     "osmnx==2.1.1",
     "evidently==0.7.23",
-    "mlflow==3.18.0",
     "shap==0.54.1",
 ]
 
-GRAPH_DATASET_ID = "sreeharshak101/nyc-taxi-eta-osm-graph"
+GRAPH_DATASET_ID = os.environ.get("GRAPH_DATASET_ID", "sreeharshak101/nyc-taxi-eta-osm-graph")
 
 
 def _run(cmd: list[str]) -> None:

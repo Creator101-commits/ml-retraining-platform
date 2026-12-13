@@ -38,7 +38,7 @@ from prometheus_client import (
     generate_latest,
     multiprocess,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from nyc_eta import config
 from nyc_eta.conformal import ConformalInterval, predict_interval
@@ -53,6 +53,8 @@ from nyc_eta.zones import ZoneInfo, build_zone_table
 
 
 class PredictRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     pickup_zone_id: int = Field(ge=1, le=config.N_ZONES)
     dropoff_zone_id: int = Field(ge=1, le=config.N_ZONES)
     pickup_datetime: str
@@ -291,6 +293,9 @@ def create_app(
                     latency_s=time.perf_counter() - t0,
                 )
 
+    modeled = [info for zone, info in served.builder.zone_infos.items()
+               if config.VALID_ZONE_MIN <= zone <= config.VALID_ZONE_MAX]
+
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {
@@ -298,7 +303,7 @@ def create_app(
             "model_version": model_version,
             "model_alias": served.model_alias,
             "trained_through": served.metadata.get("trained_through"),
-            "n_zones": len(served.builder.zone_infos),
+            "n_zones": len(modeled),
         }
 
     @app.get("/ready")
@@ -316,7 +321,7 @@ def create_app(
     @app.get("/zones")
     def zones() -> dict[str, Any]:
         return {
-            "zones": [_zone_json(info) for info in served.builder.zone_infos.values()]
+            "zones": [_zone_json(info) for info in modeled]
         }
 
     @app.get("/model-info")
@@ -332,7 +337,7 @@ def create_app(
             "best_iteration": served.best_iteration,
             "conformal_alpha": served.interval.alpha,
             "conformal_q": served.interval.q,
-            "n_zones": len(served.builder.zone_infos),
+            "n_zones": len(modeled),
         }
 
     @app.post("/predict", response_model=PredictResponse)

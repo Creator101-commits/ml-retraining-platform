@@ -52,10 +52,7 @@ def _make_synthetic_month(
     day_offsets = rng.integers(0, 28, size=n)
     min_offsets = rng.integers(0, 1440, size=n)
     base = pd.Timestamp(start)
-    pickups = [
-        base + pd.Timedelta(days=int(d), minutes=int(m))
-        for d, m in zip(day_offsets, min_offsets, strict=True)
-    ]
+    pickups = base + pd.to_timedelta(day_offsets * 1440 + min_offsets, unit="min")
     zone_effect = (pu % 5) * 0.6 - (do % 4) * 0.4
     mins = np.clip(
         4.0 + slope * road + zone_effect + dur_shift + rng.normal(0.0, 1.4, size=n),
@@ -127,13 +124,9 @@ def test_calibrated_drift_no_false_alarms_on_calm_heavy_tailed_stream_but_catche
     n_days = 30
     trips_per_day = 150
     base = pd.Timestamp("2019-07-01")
-    ts_calm = pd.to_datetime(
-        [
-            base + pd.Timedelta(days=d, minutes=int(m))
-            for d in range(n_days)
-            for m in rng.integers(0, 1440, trips_per_day)
-        ]
-    )
+    offsets = np.repeat(np.arange(n_days), trips_per_day) * 1440
+    offsets += rng.integers(0, 1440, len(offsets))
+    ts_calm = base + pd.to_timedelta(offsets, unit="min")
     # Log-normal heavy-tailed single-trip absolute residuals (mean ~3.5 min, occasional 35m tail).
     calm_ae = rng.lognormal(mean=0.95, sigma=0.75, size=n_days * trips_per_day)
     val_ae = rng.lognormal(mean=0.95, sigma=0.75, size=n_days * trips_per_day)
@@ -305,6 +298,11 @@ def test_historical_stream_replayer_promotes_challenger_and_resets_ref_only_on_p
     # Reference was reset upon promotion -> May 2020 volume ~260k vs 240k is NOT a volume shock!
     assert res.monthly["2020-05"]["vol_alarm"] is False
     assert res.monthly["2020-05"]["active_champion_version"] == "champion-1@2020-04"
+    for row in res.monthly.values():
+        if row["ph_fired"]:
+            assert row["ph_max_stat"] > 0
+        assert 0 <= row["matched_static_coverage_80"] <= 1
+        assert row["matched_static_mean_width_80"] > 0
     assert res.summary["n_reference_resets"] == res.summary["n_promotions"]
 
     # Promoted champion must dramatically beat the stale pre-shock champion on May 2020!

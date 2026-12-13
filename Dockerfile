@@ -34,10 +34,7 @@ ENV NYC_ETA_MODEL_DIR=/app/model_bundle \
     NYC_ETA_BUNDLE=/app/model_bundle \
     NYC_ETA_MODEL_ALIAS=champion \
     NYC_ETA_WEB=/app/web/dist \
-    PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc \
     PATH="/app/.venv/bin:$PATH"
-
-RUN mkdir -p /tmp/prometheus_multiproc
 
 EXPOSE 8000
 

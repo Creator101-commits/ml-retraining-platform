@@ -104,6 +104,8 @@ class TestFeatures:
         assert feats["pu_zone"] == 1 and feats["do_zone"] == 2
         assert feats["road_km"] == 3.5
         assert feats["is_holiday"] == 1  # July 4 federal holiday
+        assert builder.features_for_zones(1, 2, pd.Timestamp("2026-07-03"))["is_holiday"] == 1
+        assert builder.features_for_zones(1, 2, pd.Timestamp("2026-07-06"))["is_holiday"] == 0
         assert feats["pickup_hour"] == 0
 
 
@@ -141,17 +143,11 @@ class TestMetrics:
 def _day_trips(day: str, n: int, seed: int, pu: int, do: int) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     base = pd.Timestamp(day)
-    pickup = [
-        base + pd.Timedelta(minutes=int(m))
-        for m in rng.integers(0, 600, n)
-    ]
+    pickup = base + pd.to_timedelta(rng.integers(0, 600, n), unit="min")
     minutes = rng.uniform(5, 40, n)
     return pd.DataFrame({
         "tpep_pickup_datetime": pickup,
-        "tpep_dropoff_datetime": [
-            p + pd.Timedelta(minutes=float(m))
-            for p, m in zip(pickup, minutes, strict=False)
-        ],
+        "tpep_dropoff_datetime": pickup + pd.to_timedelta(minutes, unit="min"),
         "PULocationID": np.full(n, pu),
         "DOLocationID": np.full(n, do),
     })
