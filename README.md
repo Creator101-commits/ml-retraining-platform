@@ -8,7 +8,7 @@ Includes a 36-month historical replay (2019 to 2021), a live FastAPI prediction 
 
 ## Benchmarks
 
-36-month offline replay on Kaggle CPU (`da21ce7d34ff`). [Manifest](results/manifest.json) | [Replay metrics](results/v2_platform_metrics.json)
+36-month offline replay on Kaggle CPU. [Manifest](results/manifest.json) | [Replay metrics](results/v2_platform_metrics.json)
 
 | Retraining strategy | Avg error (minutes) | Retrains | Total train time | Modeled cost (USD) |
 |---|---:|---:|---:|---:|
