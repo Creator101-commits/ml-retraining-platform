@@ -1,49 +1,36 @@
-# Adaptive ML Retraining Platform
+# ML Retraining Platform
 
-The supplied containers run one Uvicorn worker per instance. The HTTP error-rate gauge is local to that worker. To aggregate across replicas, sum the error and request counters separately by endpoint before dividing. Do not sum the gauges.
+Predicts NYC Yellow Taxi trip times and watches for traffic changes (like COVID-19) so the model knows when to retrain itself.
 
-> End-to-end NYC Yellow Taxi ETA deployment system with historical stream replay, real drift detection, automated champion-challenger retraining, Adaptive Conformal Inference, FastAPI, MLflow, and Prometheus
+Includes a 36-month historical replay (2019 to 2021), a live FastAPI prediction server with Prometheus metrics, and an interactive map and drift web explorer.
 
-The 36-month NYC Yellow Taxi study (2019-01 to 2021-12) is offline batch replay with a separate booking-schema audit. It scores monthly frames in process, not over HTTP. MLflow tracks experiments, not model registration. A separate live HTTP benchmark tests a file-backed serving bundle.
+![NYC taxi retraining results](image.png)
 
-![NYC taxi ETA adaptive retraining platform results: monthly MAE by retraining policy through COVID, paired day-cluster bootstrap differences, drift-signal lead/lag correlations, Static vs ACI 80% coverage through COVID, two-sided log-volume shock, and 30-month TCO and retraining frequency](image.png)
+## Benchmarks
 
-## Kaggle CPU replay
+36-month offline replay on Kaggle CPU (`da21ce7d34ff`). [Manifest](results/manifest.json) | [Replay metrics](results/v2_platform_metrics.json)
 
-[Manifest](results/manifest.json) | [Replay metrics](results/v2_platform_metrics.json) | Source `da21ce7d34ff`
-
-| Policy | MAE (minutes) | Fits triggered | Fit time (s) | Modeled total cost (USD) |
+| Retraining strategy | Avg error (minutes) | Retrains | Total train time | Modeled cost (USD) |
 |---|---:|---:|---:|---:|
-| static | 3.7013 | 0 | 0.0 | 12239.91 |
-| monthly | 3.2615 | 30 | 949.9 | 9427.84 |
-| drift | 3.2950 | 22 | 698.6 | 10047.61 |
-| drift_v2 | 3.3437 | 10 | 481.0 | 9915.19 |
+| `static` (never retrain) | 3.7013 | 0 | 0.0 s | 12,239.91 |
+| `monthly` (retrain every month) | **3.2615** | 30 | 949.9 s | **9,427.84** |
+| `drift` (retrain on alarms) | 3.2950 | 22 | 698.6 s | 10,047.61 |
+| `drift_v2` (stricter alarms + check) | 3.3437 | 10 | 481.0 s | 9,915.19 |
 
-Monthly refitting had the lowest error. Drift v2 promoted 8 challengers and spent less time fitting, but increased MAE versus monthly by 0.082 minutes (paired day-cluster bootstrap 95% CI [0.072, 0.091]). Cost estimates use a modeled penalty, not cloud invoices. The volume alarm uses a strict absolute log-ratio threshold > 0.40.
+- **Retraining trade-off:** Monthly retraining gave the lowest error. `drift_v2` cut training time nearly in half (10 retrains, 8 new models accepted), with +0.082 min higher average error than monthly (95% CI [0.072, 0.091]). Cost numbers use a simple penalty formula, not real cloud bills.
+- **Uncertainty ranges:** On matching trips, adaptive 80% time ranges covered **80.00%** of actual trips vs **79.83%** for fixed ranges.
+- **Bad-data filter:** A separate schema check blocked all 20 injected bad records.
+- **Local web server speed** ([HTTP benchmark](results/serving_http_bench.json)): 600 requests, 0 errors, **340.0 req/s**, 22.86 ms median latency, 61.91 ms p99.
 
-On matching rows from the same champion, average 80% interval coverage was 80.00% for adaptive and 79.83% for static intervals. The frozen-model full-population comparison in the figure measures system differences, not just calibration. The separate schema audit quarantined 20 injected events.
+**Notes:** The 36-month replay runs offline in Python rather than over HTTP, MLflow logs runs without model registration, and the Docker server runs one worker per container.
 
-## Local serving
-
-[Live HTTP and Prometheus benchmark](results/serving_http_bench.json): 600 successful responses, 0 errors, 340.0 requests/s. Median latency was 22.86 ms and p99 was 61.91 ms. This measures the local bundle, not the Kaggle replay.
-
-## Architecture
-
-```text
-Offline: TLC frames -> champion -> drift monitors -> challenger gate -> promotion
-Serving: model bundle -> FastAPI /predict and Prometheus /metrics
-```
-
-## Run It
-
-`docker compose up --build` runs the API and Prometheus. `docker build -t nyc-eta-service .` builds the web-inclusive image. For the interactive map and drift explorer, run `npm ci`, `npm test`, `npm run dev` or `npm run build` in `web/`. The checked-in explorer includes all four replay policies (`static`, `monthly`, `drift`, and `drift_v2`).
+## Run it
 
 ```bash
 uv sync
-uv run ruff check .
-uv run mypy src
 uv run pytest -q
 uv run python -m nyc_eta.serving.http_bench --bundle results/model_bundle --out results/serving_http_bench.json
-uv run --with matplotlib python scripts/render_figure.py
 docker compose up --build
 ```
+
+For the web explorer (shows all four policies), run `npm ci && npm run dev` inside `web/`.
