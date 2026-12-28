@@ -1,13 +1,13 @@
 {
   "transport": "tcp_http",
   "server": "uvicorn",
-  "base_url": "http://127.0.0.1:63557",
+  "base_url": "http://127.0.0.1:61451",
   "health": {
     "status": "ok",
-    "model_version": "4c43a1203918fd026c388eba9a47f11358aafbc8",
+    "model_version": "da21ce7d34ff3ddb3533256c196b6792e6753d35",
     "model_alias": "champion",
     "trained_through": "2021-12",
-    "n_zones": 265
+    "n_zones": 263
   },
   "config": {
     "n_requests": 600,
@@ -16,15 +16,15 @@
     "seed": 42
   },
   "throughput": {
-    "total_elapsed_s": 1.633,
-    "qps": 367.42
+    "total_elapsed_s": 1.7647,
+    "qps": 340.0
   },
   "latency_ms": {
-    "mean": 21.54,
-    "p50": 21.938,
-    "p95": 26.098,
-    "p99": 29.092,
-    "max": 33.317
+    "mean": 23.239,
+    "p50": 22.86,
+    "p95": 29.173,
+    "p99": 61.913,
+    "max": 64.352
   },
   "errors": {
     "count": 0,
@@ -45,20 +45,19 @@
     "content_type": "text/plain; version=1.0.0; charset=utf-8",
     "predict_requests_200": 620.0,
     "predict_http_errors": 0.0,
-    "total_http_requests": 624.0,
-    "total_http_errors": 1.0,
+    "total_http_requests": 623.0,
+    "total_http_errors": 0.0,
     "latency_observations_predict": 620.0,
     "prediction_observations": 620.0,
     "interval_width_observations": 620.0,
     "model_info_labels": {
       "model_alias": "champion",
-      "model_version": "4c43a1203918fd026c388eba9a47f11358aafbc8",
+      "model_version": "da21ce7d34ff3ddb3533256c196b6792e6753d35",
       "trained_through": "2021-12"
     },
     "metric_families_present": [
       "nyc_eta_http_error_rate",
       "nyc_eta_http_errors",
-      "nyc_eta_http_errors_created",
       "nyc_eta_http_requests",
       "nyc_eta_http_requests_created",
       "nyc_eta_model_info",

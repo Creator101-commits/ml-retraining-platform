@@ -271,7 +271,11 @@ def test_historical_stream_replayer_promotes_challenger_and_resets_ref_only_on_p
         replay_config=ReplayConfig(
             retrain_window=2,
             aci_sample_cap=400,
-            gate_thresholds=GateThresholds(min_mae_improvement=0.05, min_coverage_80=0.70),
+            gate_thresholds=GateThresholds(
+                min_mae_improvement=0.05,
+                min_coverage_80=0.70,
+                max_p99_latency_ms=5000.0,
+            ),
         )
     )
     res = replayer.run(

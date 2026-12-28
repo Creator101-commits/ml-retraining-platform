@@ -1,6 +1,6 @@
 {
   "protocol": "nyc-taxi-eta-v1",
-  "git_sha": "4c43a1203918fd026c388eba9a47f11358aafbc8",
+  "git_sha": "da21ce7d34ff3ddb3533256c196b6792e6753d35",
   "smoke": false,
   "sample_per_month": 200000,
   "train_months": [
@@ -51,7 +51,7 @@
       "min_data_in_leaf": 50,
       "best_iteration": 1535,
       "cap_bound": false,
-      "val_mae": 3.667094575097512
+      "val_mae": 3.6670945750976047
     },
     {
       "num_leaves": 63,
@@ -138,5 +138,5 @@
       "sample_n": 200000
     }
   ],
-  "card_write_epoch": 1796828197.2485168
+  "card_write_epoch": 1797191076.51292
 }

@@ -13,13 +13,15 @@
     "2021-12"
   ],
   "validation_months": [
-    "2019-05",
-    "2019-06"
+    "2021-10",
+    "2021-11",
+    "2021-12"
   ],
-  "val_mae": 3.6609312998516548,
+  "holdout_split": "random 20%, seed 0",
+  "val_mae": 3.3966196307819403,
   "model_note": "Served model trained on 2021-10..2021-12; predictions reflect late-2021 traffic patterns.",
-  "confidence": 0.2,
-  "git_sha": "4c43a1203918fd026c388eba9a47f11358aafbc8",
+  "confidence": 0.8,
+  "git_sha": "da21ce7d34ff3ddb3533256c196b6792e6753d35",
   "clean_counts": {
     "reused_deploy_frames": true
   }
