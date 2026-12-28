@@ -2,7 +2,7 @@
 
 Predicts NYC Yellow Taxi trip times and watches for traffic changes (like COVID-19) so the model knows when to retrain itself.
 
-Includes a 36-month historical replay (2019 to 2021), a live FastAPI prediction server with Prometheus metrics, and an interactive map and drift web explorer.
+Includes a 36-month historical replay (2019 to 2021), a live FastAPI prediction server with Prometheus metrics, and an [interactive web explorer](https://creator101-commits.github.io/ml-retraining-platform/).
 
 ![NYC taxi retraining results](image.png)
 
@@ -27,6 +27,10 @@ Includes a 36-month historical replay (2019 to 2021), a live FastAPI prediction 
 ## Run it
 
 ```bash
+# Run the prebuilt API + web explorer via Docker (GitHub Packages)
+docker run -p 8000:8000 ghcr.io/creator101-commits/ml-retraining-platform:latest
+
+# Or run tests and local benchmark from source
 uv sync
 uv run pytest -q
 uv run python -m nyc_eta.serving.http_bench --bundle results/model_bundle --out results/serving_http_bench.json

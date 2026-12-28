@@ -2,14 +2,14 @@ import * as maplibregl from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { TripsLayer } from "@deck.gl/geo-layers";
 import "maplibre-gl/dist/maplibre-gl.css";
-// The ESM build loads its worker by URL; let Vite bundle and emit it.
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "./style.css";
 
 import {
   loadSiteData,
+  type DriftFile,
   type SiteData,
-  type TripsFile,
+  type TripRow,
   type ZoneCollection,
 } from "./data";
 import {
@@ -18,28 +18,26 @@ import {
   dayRouteKeys,
   type TripRecord,
 } from "./trips";
-import { buildDriftChart, renderDriftChartSvg } from "./driftchart";
+import { buildDriftChart } from "./driftchart";
 import { predictionOverlay } from "./prediction";
-import { formatClock, formatDayDate, formatMinutes } from "./format";
+import { formatClock, formatDayDate, formatMinutes, formatMonthShort } from "./format";
+import { getMonthSnapshot, summarizeTrips } from "./diagnostics";
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
-const DARK_STYLE: maplibregl.StyleSpecification = {
+const MAP_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {},
   layers: [
     {
       id: "background",
       type: "background",
-      paint: { "background-color": "#0b0e14" },
+      paint: { "background-color": "#111111" },
     },
   ],
 };
 
-function routesToGeoJSON(
-  routes: SiteData["routes"],
-  keys?: ReadonlySet<string>,
-) {
+function routesToGeoJSON(routes: SiteData["routes"], keys?: ReadonlySet<string>) {
   return {
     type: "FeatureCollection" as const,
     features: Object.entries(routes)
@@ -47,70 +45,18 @@ function routesToGeoJSON(
       .map(([key, coords]) => ({
         type: "Feature" as const,
         properties: { pair: key },
-        geometry: {
-          type: "LineString" as const,
-          coordinates: coords,
-        },
+        geometry: { type: "LineString" as const, coordinates: coords },
       })),
   };
 }
 
-const PRED_PU_ZONE = 161; // Midtown
-const PRED_DO_ZONE = 132; // JFK
-
-function addPredictionOverlay(
-  map: maplibregl.Map,
-  zones: ZoneCollection,
-): void {
-  const overlay = predictionOverlay(zones, PRED_PU_ZONE, PRED_DO_ZONE);
-  if (!overlay) return;
-  map.addSource("pred-zones", { type: "geojson", data: overlay.zones });
-  map.addSource("pred-link", { type: "geojson", data: overlay.link });
-  map.addSource("pred-label", { type: "geojson", data: overlay.label });
-  map.addLayer({
-    id: "pred-zones-fill",
-    type: "fill",
-    source: "pred-zones",
-    paint: { "fill-color": "#f5b942", "fill-opacity": 0.4 },
-  });
-  map.addLayer({
-    id: "pred-zones-line",
-    type: "line",
-    source: "pred-zones",
-    paint: { "line-color": "#f5b942", "line-width": 1.4 },
-  });
-  map.addLayer({
-    id: "pred-link-line",
-    type: "line",
-    source: "pred-link",
-    paint: {
-      "line-color": "#ffd166",
-      "line-width": 2,
-      "line-opacity": 0.9,
-      "line-dasharray": [2, 1.6],
-    },
-  });
-  map.addLayer({
-    id: "pred-label",
-    type: "symbol",
-    source: "pred-label",
-    layout: {
-      "text-field": ["get", "label"],
-      "text-size": 11,
-      "text-offset": [0, 1.4],
-    },
-    paint: {
-      "text-color": "#c8d3e8",
-      "text-halo-color": "#0b0e14",
-      "text-halo-width": 1.2,
-    },
-  });
+function monoErrorRgb(absMin: number): [number, number, number] {
+  if (absMin <= 2.0) return [229, 229, 229]; // <= 2m: light neutral
+  if (absMin <= 5.0) return [163, 163, 163]; // 2..5m: mid grey
+  return [239, 68, 68]; // > 5m: crisp red highlight
 }
 
-async function tryLivePrediction(
-  map: maplibregl.Map,
-  zones: ZoneCollection,
-): Promise<void> {
+async function tryLivePrediction(map: maplibregl.Map, zones: ZoneCollection): Promise<void> {
   const card = document.getElementById("prediction-card");
   const body = document.getElementById("prediction-body");
   if (!card || !body) return;
@@ -119,115 +65,153 @@ async function tryLivePrediction(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        pickup_zone_id: PRED_PU_ZONE,
-        dropoff_zone_id: PRED_DO_ZONE,
+        pickup_zone_id: 161,
+        dropoff_zone_id: 132,
         pickup_datetime: new Date().toISOString(),
       }),
     });
-    if (!res.ok) {
-      showPredictionFallback(card, body);
-      return;
-    }
+    if (!res.ok) return;
     const data = (await res.json()) as {
       minutes: number;
       interval_80: { low: number; high: number };
-      model_version: string;
     };
     body.innerHTML =
-      `<div class="big">${formatMinutes(data.minutes)}</div>` +
-      `<div>80% interval: ${formatMinutes(data.interval_80.low)} - ` +
-      `${formatMinutes(data.interval_80.high)}</div>` +
-      `<div style="color:var(--muted)">model ${data.model_version.slice(0, 7)}</div>`;
+      `Live API (Midtown to JFK): <strong>${formatMinutes(data.minutes)}</strong> ` +
+      `(80% range ${formatMinutes(data.interval_80.low)} to ${formatMinutes(data.interval_80.high)}).`;
     card.hidden = false;
-    addPredictionOverlay(map, zones);
+    const ov = predictionOverlay(zones, 161, 132);
+    if (ov && !map.getSource("pred-link")) {
+      map.addSource("pred-link", { type: "geojson", data: ov.link });
+      map.addLayer({
+        id: "pred-link-line",
+        type: "line",
+        source: "pred-link",
+        paint: { "line-color": "#ffffff", "line-width": 2, "line-dasharray": [2, 1.6] },
+      });
+    }
   } catch {
-    showPredictionFallback(card, body);
+    // Static mode: stay quiet.
   }
 }
 
-function showPredictionFallback(card: HTMLElement, body: HTMLElement): void {
-  body.innerHTML =
-    '<div class="note">Live predictions need the API: run the Docker ' +
-    "image or uvicorn; see README.</div>";
-  card.hidden = false;
-}
+const CHART_COLORS: Record<string, string> = {
+  static: "#a3a3a3",
+  monthly: "#525252",
+  drift_v2: "#111111",
+};
 
-function renderDrift(drift: SiteData["drift"]): void {
+function renderTimeline(
+  drift: DriftFile,
+  monthIdx: number,
+  visible: ReadonlySet<string>,
+): void {
   const el = document.getElementById("drift-chart");
-  const cap = document.getElementById("drift-caption");
-  if (!el || !cap || !drift) return;
-  const model = buildDriftChart(drift);
-  el.innerHTML = renderDriftChartSvg(model);
-  const months = drift.months;
-  const degraded = months.filter((m) => drift.degraded[m]);
-  const cut = Number.isFinite(drift.degraded_cut)
-    ? formatMinutes(drift.degraded_cut)
-    : "the cut";
-  cap.textContent = degraded.length
-    ? `Degraded months (MAE above ${cut}): ${degraded.join(", ")}`
-    : `No degraded months in this window (cut ${cut}).`;
-}
+  const label = document.getElementById("month-label");
+  const metricsEl = document.getElementById("month-metrics");
+  if (!el || !label || !metricsEl) return;
 
-function renderDays(trips: TripsFile, selected: string): void {
-  const el = document.getElementById("days-body");
-  if (!el) return;
-  const tags = Object.keys(trips.days);
-  if (tags.length === 0) {
-    el.textContent = "No demo days in this export.";
-    return;
-  }
-  el.innerHTML = tags
-    .map((tag) => {
-      const d = trips.days[tag];
-      const mark = tag === selected ? " (selected)" : "";
-      const per = d.real_trips_per_taxi;
-      const perTxt =
-        per != null
-          ? `; 1 taxi = about ${Math.round(per).toLocaleString()} real trips`
-          : "";
+  const model = buildDriftChart(drift);
+  const w = 780;
+  const h = 230;
+  const padL = 42;
+  const padR = 18;
+  const padT = 18;
+  const padB = 30;
+  const n = model.months.length;
+  const x = (i: number) => padL + (n <= 1 ? 0 : (i / (n - 1)) * (w - padL - padR));
+  const y = (v: number) =>
+    padT + (1 - (v - model.yMin) / Math.max(1e-9, model.yMax - model.yMin)) * (h - padT - padB);
+
+  const grid = [0, 0.5, 1]
+    .map((f) => {
+      const v = model.yMin + f * (model.yMax - model.yMin);
+      const yy = y(v).toFixed(1);
       return (
-        `<div>${d.date}${mark}: about ` +
-        `${d.est_real_trips.toLocaleString()} real trips, ` +
-        `${d.n_exported.toLocaleString()} shown${perTxt}</div>`
+        `<line x1="${padL}" y1="${yy}" x2="${w - padR}" y2="${yy}" stroke="#efefef" stroke-width="1"/>` +
+        `<text x="${padL - 8}" y="${Number(yy) + 3}" text-anchor="end" font-size="11" font-family="JetBrains Mono, monospace" fill="#666666">${v.toFixed(1)}m</text>`
       );
     })
     .join("");
-}
 
-function renderDaySelector(
-  trips: TripsFile,
-  selected: string,
-  onPick: (tag: string) => void,
-): void {
-  const el = document.getElementById("day-selector");
-  if (!el) return;
-  el.innerHTML = "";
-  for (const tag of Object.keys(trips.days)) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "day-btn" + (tag === selected ? " active" : "");
-    btn.textContent = formatDayDate(trips.days[tag].date);
-    btn.addEventListener("click", () => onPick(tag));
-    el.appendChild(btn);
+  const covid =
+    model.covidIdx >= 0
+      ? `<line x1="${x(model.covidIdx).toFixed(1)}" y1="${padT}" x2="${x(model.covidIdx).toFixed(1)}" y2="${h - padB}" stroke="#cccccc" stroke-width="1" stroke-dasharray="3 3"/>` +
+        `<text x="${(x(model.covidIdx) + 6).toFixed(1)}" y="${padT + 12}" font-size="11" font-family="JetBrains Mono, monospace" fill="#666666">COVID</text>`
+      : "";
+
+  const activeKeys = ["static", "monthly", "drift_v2"].filter(
+    (k) => visible.has(k) && k in drift.policies,
+  );
+
+  const lines = activeKeys
+    .map((key) => {
+      const pol = drift.policies[key];
+      const pts: string[] = [];
+      model.months.forEach((m, i) => {
+        const v = pol.monthly_mae[m];
+        if (Number.isFinite(v)) pts.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+      });
+      const color = CHART_COLORS[key];
+      const dash = key === "static" ? ' stroke-dasharray="5 4"' : "";
+      const sw = key === "drift_v2" ? "2.4" : "1.8";
+      const retrains =
+        key === "drift_v2"
+          ? (pol.retrain_months ?? [])
+              .map((m) => model.months.indexOf(m))
+              .filter((i) => i >= 0)
+              .map((i) => {
+                const v = pol.monthly_mae[model.months[i]];
+                return Number.isFinite(v)
+                  ? `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.5" fill="#ffffff" stroke="#111111" stroke-width="2"/>`
+                  : "";
+              })
+              .join("")
+          : "";
+      return `<polyline fill="none" stroke="${color}" stroke-width="${sw}"${dash} stroke-linejoin="round" points="${pts.join(" ")}"/>${retrains}`;
+    })
+    .join("");
+
+  const cx = x(monthIdx);
+  const cursor = `<line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${h - padB}" stroke="#111111" stroke-width="1.2"/>`;
+  const dots = activeKeys
+    .map((key) => {
+      const v = drift.policies[key].monthly_mae[model.months[monthIdx]];
+      if (!Number.isFinite(v)) return "";
+      return `<circle cx="${cx.toFixed(1)}" cy="${y(v).toFixed(1)}" r="4" fill="${CHART_COLORS[key]}" stroke="#ffffff" stroke-width="1.8"/>`;
+    })
+    .join("");
+
+  const ticks = [0, 6, 12, 18, 24, n - 1]
+    .filter((i) => i < n)
+    .map(
+      (i) =>
+        `<text x="${x(i).toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="11" font-family="JetBrains Mono, monospace" fill="#666666">${formatMonthShort(model.months[i])}</text>`,
+    )
+    .join("");
+
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Monthly prediction error by retraining policy">${grid}${covid}${lines}${cursor}${dots}${ticks}</svg>`;
+
+  const snap = getMonthSnapshot(drift, monthIdx);
+  if (!snap) return;
+  label.textContent = snap.month;
+
+  const pStatic = snap.policies.find((p) => p.name === "static");
+  const pMonthly = snap.policies.find((p) => p.name === "monthly");
+  const pDrift = snap.policies.find((p) => p.name === "drift_v2");
+  const sVol = snap.signals.find((s) => s.key === "volume_ratio");
+
+  const parts = [
+    `<span>Static: <strong>${pStatic?.mae?.toFixed(2) ?? "-"}m</strong></span>`,
+    `<span>Monthly: <strong>${pMonthly?.mae?.toFixed(2) ?? "-"}m</strong></span>`,
+    `<span>Drift v2: <strong>${pDrift?.mae?.toFixed(2) ?? "-"}m</strong>${pDrift?.retrained ? " (retrained)" : ""}</span>`,
+  ];
+  if (sVol?.value != null) {
+    parts.push(`<span>Volume: <strong>${(sVol.value * 100).toFixed(0)}%</strong></span>`);
   }
-}
-
-function tripLayerProps(records: TripRecord[], currentTime: number) {
-  return {
-    id: "taxis",
-    data: records,
-    getPath: (d: TripRecord) => d.path,
-    getTimestamps: (d: TripRecord) => d.timestamps,
-    // Route coords are [lon, lat] pairs; the default "XYZ" format reads
-    // three floats per position and corrupts every path.
-    positionFormat: "XY" as const,
-    getColor: [255, 209, 102] as [number, number, number],
-    opacity: 0.95,
-    trailLength: 1500,
-    currentTime,
-    pickable: true,
-    widthMinPixels: 2,
-  };
+  if (snap.staticCoverage != null) {
+    parts.push(`<span>Frozen 80% cov: <strong>${(snap.staticCoverage * 100).toFixed(1)}%</strong></span>`);
+  }
+  metricsEl.innerHTML = parts.join("");
 }
 
 async function main(): Promise<void> {
@@ -235,85 +219,139 @@ async function main(): Promise<void> {
   if (!mapEl) return;
 
   const data = await loadSiteData();
+  let colorByError = false;
+  let selectedZoneId: number | null = null;
+  let selectedZoneName = "";
 
   const map = new maplibregl.Map({
     container: mapEl,
-    style: DARK_STYLE,
+    style: MAP_STYLE,
     center: [-73.98, 40.75],
-    zoom: 11,
+    zoom: 11.2,
     attributionControl: { compact: true },
   });
   map.addControl(new maplibregl.NavigationControl(), "top-right");
 
+  const dayTags = Object.keys(data.trips.trips);
+  let activeTag = dayTags[0] ?? "";
+  let rawRows: TripRow[] = activeTag ? (data.trips.trips[activeTag] ?? []) : [];
+  let records: TripRecord[] = activeTag ? buildTripRecords(rawRows, data.routes) : [];
+
+  const filteredRows = () =>
+    selectedZoneId == null
+      ? rawRows
+      : rawRows.filter((r) => r.pu === selectedZoneId || r.do === selectedZoneId);
+
+  const filteredRecords = () =>
+    selectedZoneId == null
+      ? records
+      : records.filter((r) => r.pu === selectedZoneId || r.do === selectedZoneId);
+
+  const updateDayStat = () => {
+    const statEl = document.getElementById("day-live-stat");
+    const zoneBar = document.getElementById("zone-bar");
+    const zoneSummary = document.getElementById("zone-summary");
+    const rows = filteredRows();
+    const s = summarizeTrips(rows);
+    const meta = data.trips.days[activeTag];
+
+    if (statEl && meta) {
+      statEl.textContent = `${meta.est_real_trips.toLocaleString()} trips · ${s.mae.toFixed(2)}m MAE`;
+    }
+    if (zoneBar && zoneSummary) {
+      if (selectedZoneId == null) {
+        zoneBar.hidden = true;
+      } else {
+        const sign = s.bias >= 0 ? "+" : "";
+        zoneSummary.innerHTML =
+          `<strong>${selectedZoneName}</strong>: ${rows.length} trips, ` +
+          `${s.count ? s.mae.toFixed(2) + "m MAE" : "no trips"}` +
+          `${s.count ? " (" + sign + s.bias.toFixed(2) + "m bias)" : ""}`;
+        zoneBar.hidden = false;
+      }
+    }
+  };
+
+  const renderDayButtons = (onPick: (tag: string) => void) => {
+    const el = document.getElementById("day-selector");
+    if (!el) return;
+    el.innerHTML = "";
+    for (const tag of Object.keys(data.trips.days)) {
+      const d = data.trips.days[tag];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "day-btn" + (tag === activeTag ? " active" : "");
+      const name = tag === "covid" ? "COVID Lockdown" : "Normal Traffic";
+      btn.textContent = `${name} (${formatDayDate(d.date)})`;
+      btn.addEventListener("click", () => onPick(tag));
+      el.appendChild(btn);
+    }
+  };
+
+  const tripLayerProps = (recs: TripRecord[], currentTime: number) => ({
+    id: "taxis",
+    data: recs,
+    getPath: (d: TripRecord) => d.path,
+    getTimestamps: (d: TripRecord) => d.timestamps,
+    positionFormat: "XY" as const,
+    getColor: (d: TripRecord): [number, number, number] =>
+      colorByError
+        ? monoErrorRgb(Math.abs(d.pred_minutes - d.minutes))
+        : [245, 245, 245],
+    updateTriggers: { getColor: [colorByError] },
+    opacity: 0.92,
+    trailLength: 1500,
+    currentTime,
+    pickable: true,
+    widthMinPixels: 2.2,
+  });
+
   map.on("load", () => {
-    // Taxi zones: subtle fill + border.
     map.addSource("zones", { type: "geojson", data: data.zones });
     map.addLayer({
       id: "zones-fill",
       type: "fill",
       source: "zones",
-      paint: { "fill-color": "#1d2b45", "fill-opacity": 0.55 },
+      paint: { "fill-color": "#1e1e1e", "fill-opacity": 0.9 },
+    });
+    map.addLayer({
+      id: "zones-selected",
+      type: "fill",
+      source: "zones",
+      filter: ["==", ["get", "location_id"], -1],
+      paint: { "fill-color": "#ffffff", "fill-opacity": 0.2 },
     });
     map.addLayer({
       id: "zones-line",
       type: "line",
       source: "zones",
-      paint: { "line-color": "#33507e", "line-width": 0.6 },
+      paint: { "line-color": "#333333", "line-width": 0.75 },
     });
 
-    // Animated taxis via deck.gl TripsLayer; currentTime advances on a
-    // LOOP_MS clock and the layer props are re-set each frame (deck.gl
-    // diffs by layer id, so the data buffers are reused). The day
-    // selector swaps the record set and restarts the loop.
-    const dayTags = Object.keys(data.trips.trips);
-    let activeTag = dayTags[0];
-    let records: TripRecord[] = activeTag
-      ? buildTripRecords(data.trips.trips[activeTag], data.routes)
-      : [];
-
-    // Illustrative routes between zone centroids, restricted to the
-    // selected demo day and kept faint so the taxi animation dominates.
-    const routesForDay = (tag: string) =>
-      routesToGeoJSON(
-        data.routes,
-        new Set(dayRouteKeys(data.trips.trips[tag] ?? [], data.routes)),
-      );
-    map.addSource("routes", {
-      type: "geojson",
-      data: routesForDay(activeTag ?? ""),
-    });
+    const routesForCurrent = () =>
+      routesToGeoJSON(data.routes, new Set(dayRouteKeys(filteredRows(), data.routes)));
+    map.addSource("routes", { type: "geojson", data: routesForCurrent() });
     map.addLayer({
       id: "routes-line",
       type: "line",
       source: "routes",
-      paint: {
-        "line-color": "#4cc2ff",
-        "line-width": 0.8,
-        "line-opacity": 0.12,
-      },
+      paint: { "line-color": "#a3a3a3", "line-width": 0.8, "line-opacity": 0.14 },
     });
 
-    // Hover tooltip: actual vs predicted minutes for the picked trip.
     const tip = document.createElement("div");
     tip.id = "trip-tooltip";
     tip.hidden = true;
     mapEl.appendChild(tip);
 
-    // Overlaid mode: deck.gl 9.4's interleaved path reads map.transform,
-    // which maplibre-gl v6 removed, so the custom layer threw every frame
-    // and nothing rendered. The overlaid canvas owns its own animation
-    // loop and needs only public map APIs.
     const overlay = new MapboxOverlay({
       interleaved: false,
-      layers: [new TripsLayer(tripLayerProps(records, 0))],
+      layers: [new TripsLayer(tripLayerProps(filteredRecords(), 0))],
       onHover: (info) => {
         const obj = info.object as TripRecord | undefined;
         if (obj && typeof obj.minutes === "number") {
-          tip.textContent =
-            `${formatMinutes(obj.minutes)} actual / ` +
-            `${formatMinutes(obj.pred_minutes)} predicted`;
-          tip.style.left = `${info.x + 14}px`;
-          tip.style.top = `${info.y + 14}px`;
+          tip.textContent = `${formatMinutes(obj.minutes)} actual vs ${formatMinutes(obj.pred_minutes)} predicted`;
+          tip.style.left = `${info.x + 12}px`;
+          tip.style.top = `${info.y + 12}px`;
           tip.hidden = false;
         } else {
           tip.hidden = true;
@@ -322,46 +360,68 @@ async function main(): Promise<void> {
     });
     map.addControl(overlay as unknown as maplibregl.IControl);
 
-    // Play/pause + clock. prefers-reduced-motion starts paused on one
-    // static frame; the button is always available.
-    const clockEl = document.getElementById("clock");
-    const playBtn = document.getElementById("play-pause");
-    const reduced = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    let playing = !reduced;
-    let frozenT = 0;
-
-    const syncPlayBtn = () => {
-      if (playBtn) playBtn.textContent = playing ? "Pause" : "Play";
-    };
-    syncPlayBtn();
-    playBtn?.addEventListener("click", () => {
-      playing = !playing;
-      if (playing) start = performance.now() - frozenT;
-      syncPlayBtn();
+    map.on("mouseenter", "zones-fill", () => {
+      map.getCanvas().style.cursor = "pointer";
+    });
+    map.on("mouseleave", "zones-fill", () => {
+      map.getCanvas().style.cursor = "";
+    });
+    map.on("click", "zones-fill", (e) => {
+      const feat = e.features?.[0];
+      const id = Number(feat?.properties?.location_id);
+      if (!Number.isFinite(id)) return;
+      selectedZoneId = id;
+      selectedZoneName = String(feat?.properties?.zone ?? `Zone ${id}`);
+      map.setFilter("zones-selected", ["==", ["get", "location_id"], id]);
+      (map.getSource("routes") as maplibregl.GeoJSONSource | undefined)?.setData(routesForCurrent());
+      updateDayStat();
     });
 
-    let start = performance.now() - frozenT;
-    let frames = 0;
-    const nycDebug: { activeTag: string; recordCount: number; frames: number } = {
-      activeTag,
-      recordCount: records.length,
-      frames: 0,
-    };
-    (window as unknown as { __nyc: typeof nycDebug }).__nyc = nycDebug;
+    document.getElementById("zone-clear")?.addEventListener("click", () => {
+      selectedZoneId = null;
+      selectedZoneName = "";
+      map.setFilter("zones-selected", ["==", ["get", "location_id"], -1]);
+      (map.getSource("routes") as maplibregl.GeoJSONSource | undefined)?.setData(routesForCurrent());
+      updateDayStat();
+    });
+
+    const clockEl = document.getElementById("clock");
+    const playBtn = document.getElementById("play-pause");
+    const scrubber = document.getElementById("time-scrubber") as HTMLInputElement | null;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let playing = !reduced;
+    let simT = 480 * (LOOP_MS / 1440);
+    let last = performance.now();
+
+    if (playBtn) playBtn.textContent = playing ? "Pause" : "Play";
+    playBtn?.addEventListener("click", () => {
+      playing = !playing;
+      last = performance.now();
+      playBtn.textContent = playing ? "Pause" : "Play";
+    });
+
+    scrubber?.addEventListener("input", () => {
+      simT = (Number(scrubber.value) / 1440) * LOOP_MS;
+      last = performance.now();
+    });
+
+    const errToggle = document.getElementById("error-toggle") as HTMLInputElement | null;
+    const errLegend = document.getElementById("map-error-legend");
+    errToggle?.addEventListener("change", () => {
+      colorByError = Boolean(errToggle.checked);
+      if (errLegend) errLegend.hidden = !colorByError;
+    });
+
     const tick = () => {
       const now = performance.now();
-      const t = playing ? (now - start) % LOOP_MS : frozenT;
-      if (playing) frozenT = t;
-      frames += 1;
-      nycDebug.activeTag = activeTag;
-      nycDebug.recordCount = records.length;
-      nycDebug.frames = frames;
-      if (clockEl) clockEl.textContent = formatClock(t);
-      overlay.setProps({
-        layers: [new TripsLayer(tripLayerProps(records, t))],
-      });
+      const dt = now - last;
+      last = now;
+      if (playing) simT = (simT + dt) % LOOP_MS;
+      if (clockEl) clockEl.textContent = formatClock(simT);
+      if (scrubber && document.activeElement !== scrubber) {
+        scrubber.value = String(Math.floor((simT / LOOP_MS) * 1440));
+      }
+      overlay.setProps({ layers: [new TripsLayer(tripLayerProps(filteredRecords(), simT))] });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -369,26 +429,57 @@ async function main(): Promise<void> {
     const setDay = (tag: string) => {
       if (!(tag in data.trips.trips)) return;
       activeTag = tag;
-      records = buildTripRecords(data.trips.trips[tag], data.routes);
-      start = performance.now();
-      frozenT = 0;
-      overlay.setProps({
-        layers: [new TripsLayer(tripLayerProps(records, 0))],
-      });
-      const routesSrc = map.getSource("routes") as
-        | maplibregl.GeoJSONSource
-        | undefined;
-      routesSrc?.setData(routesForDay(tag));
-      renderDaySelector(data.trips, activeTag, setDay);
-      renderDays(data.trips, activeTag);
+      rawRows = data.trips.trips[tag] ?? [];
+      records = buildTripRecords(rawRows, data.routes);
+      (map.getSource("routes") as maplibregl.GeoJSONSource | undefined)?.setData(routesForCurrent());
+      renderDayButtons(setDay);
+      updateDayStat();
     };
-    renderDaySelector(data.trips, activeTag, setDay);
-
+    renderDayButtons(setDay);
+    updateDayStat();
     void tryLivePrediction(map, data.zones);
   });
 
-  renderDrift(data.drift);
-  renderDays(data.trips, Object.keys(data.trips.trips)[0] ?? "");
+  if (data.drift && data.drift.months.length > 0) {
+    const drift = data.drift;
+    const visible = new Set(["static", "monthly", "drift_v2"]);
+    const scrubber = document.getElementById("month-scrubber") as HTMLInputElement | null;
+    let monthIdx = Math.max(0, drift.months.indexOf("2020-04"));
+
+    const draw = () => renderTimeline(drift, monthIdx, visible);
+
+    if (scrubber) {
+      scrubber.max = String(drift.months.length - 1);
+      scrubber.value = String(monthIdx);
+      scrubber.addEventListener("input", () => {
+        monthIdx = Number(scrubber.value);
+        draw();
+      });
+    }
+
+    document.querySelectorAll<HTMLButtonElement>("[data-month]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = drift.months.indexOf(btn.dataset.month ?? "");
+        if (idx >= 0) {
+          monthIdx = idx;
+          if (scrubber) scrubber.value = String(idx);
+          draw();
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>(".pol-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.pol ?? "";
+        if (visible.has(key) && visible.size > 1) visible.delete(key);
+        else visible.add(key);
+        btn.setAttribute("aria-pressed", String(visible.has(key)));
+        draw();
+      });
+    });
+
+    draw();
+  }
 }
 
 void main();

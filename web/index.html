@@ -3,67 +3,120 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NYC Taxi Trip-Time Service</title>
+    <title>NYC Taxi ETA &amp; Auto-Retraining</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <div id="app">
-      <header id="topbar">
+      <header class="site-header">
         <div>
-          <h1>NYC Taxi Trip-Time Service</h1>
-          <p class="sub">
-            LightGBM ETA model, drift alarms and retraining policies.
-            Predictions reflect late-2021 traffic patterns.
+          <h1>NYC Taxi ETA &amp; Auto-Retraining</h1>
+          <p class="intro">
+            Compare NYC taxi traffic before and during COVID-19, then inspect how drift alarms trigger LightGBM retraining across 30 months.
           </p>
         </div>
-        <div id="anim-controls">
-          <span id="clock" aria-label="Simulation time">00:00</span>
-          <button id="play-pause" type="button">Pause</button>
-        </div>
-        <div id="prediction-card" class="card" hidden>
-          <div class="card-title">Sample prediction</div>
+        <a
+          class="gh-link"
+          href="https://github.com/Creator101-commits/ml-retraining-platform"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub &rarr;
+        </a>
+      </header>
+
+      <main>
+        <section class="step">
+          <div class="step-head">
+            <h2>1. Traffic shift</h2>
+            <p>
+              Switch days to see traffic collapse. Hover a taxi for actual vs predicted time, or click a zone to filter.
+            </p>
+          </div>
+
+          <div class="bar">
+            <div id="day-selector" class="pill-group" role="group" aria-label="Choose day"></div>
+            <label class="toggle-check">
+              <input id="error-toggle" type="checkbox" />
+              <span>Color by error</span>
+            </label>
+          </div>
+
+          <div class="map-wrap">
+            <div id="map" aria-label="Interactive NYC taxi map"></div>
+            <div id="map-error-legend" class="error-key" hidden>
+              <span><i class="dot ok"></i>&le; 2m</span>
+              <span><i class="dot warn"></i>2–5m</span>
+              <span><i class="dot err"></i>&gt; 5m</span>
+            </div>
+          </div>
+
+          <div class="controls-row">
+            <button id="play-pause" class="btn-main" type="button">Pause</button>
+            <span id="clock" class="mono">08:00</span>
+            <label class="sr-only" for="time-scrubber">Time of day</label>
+            <input id="time-scrubber" type="range" min="0" max="1439" step="1" value="480" />
+            <span id="day-live-stat" class="mono muted">-</span>
+          </div>
+
+          <div id="zone-bar" class="zone-strip" hidden>
+            <span id="zone-summary"></span>
+            <button id="zone-clear" class="text-btn" type="button">Show all NYC</button>
+          </div>
+        </section>
+
+        <section class="step">
+          <div class="step-head">
+            <h2>2. Retraining over 30 months</h2>
+            <p>
+              Toggle policies or drag the month slider to compare prediction error (MAE) and drift alarms.
+            </p>
+          </div>
+
+          <div class="bar">
+            <div class="policy-toggles" role="group" aria-label="Toggle policies on chart">
+              <button class="pol-btn" data-pol="static" aria-pressed="true" type="button">
+                <i class="swatch" style="background:#a3a3a3"></i>Never retrain
+              </button>
+              <button class="pol-btn" data-pol="monthly" aria-pressed="true" type="button">
+                <i class="swatch" style="background:#525252"></i>Every month
+              </button>
+              <button class="pol-btn" data-pol="drift_v2" aria-pressed="true" type="button">
+                <i class="swatch" style="background:#111111"></i>On drift (v2)
+              </button>
+            </div>
+            <div class="month-presets">
+              <button class="text-btn" type="button" data-month="2019-10">Oct 2019</button>
+              <button class="text-btn" type="button" data-month="2020-04">Apr 2020</button>
+              <button class="text-btn" type="button" data-month="2021-10">Oct 2021</button>
+            </div>
+          </div>
+
+          <div class="chart-stage">
+            <div id="drift-chart"></div>
+          </div>
+
+          <div class="controls-row">
+            <label for="month-scrubber" class="mono"><strong id="month-label">2020-04</strong></label>
+            <input id="month-scrubber" type="range" min="0" max="29" step="1" value="9" />
+          </div>
+
+          <div class="metrics-inline mono muted" id="month-metrics"></div>
+        </section>
+
+        <div id="prediction-card" class="api-banner" hidden>
           <div id="prediction-body"></div>
         </div>
-      </header>
-      <main>
-        <div id="map" aria-label="NYC taxi map"></div>
-        <aside id="side">
-          <section class="card">
-            <div class="card-title">About the paths</div>
-            <p class="note">
-              Taxi paths are <strong>illustrative</strong>: TLC data records
-              pickup and dropoff zones and times, not GPS traces. Routes are
-              shortest paths on the OSM drive graph between zone centroids.
-            </p>
-          </section>
-          <section class="card">
-            <div class="card-title">Demo days</div>
-            <div id="day-selector"></div>
-            <div id="days-body" class="note"></div>
-          </section>
-          <section class="card">
-            <div class="card-title">Deployment drift</div>
-            <div id="drift-chart"></div>
-            <ul class="drift-legend">
-              <li><span class="sw" style="background:#ffd166"></span>static MAE</li>
-              <li><span class="sw" style="background:#4cc2ff"></span>monthly MAE</li>
-              <li><span class="sw" style="background:#ff9e64"></span>drift MAE</li>
-              <li><span class="sw cut"></span>degraded cut</li>
-              <li><span class="sw alarm"></span>alarm month</li>
-              <li><span class="sw retrain"></span>drift retrain</li>
-            </ul>
-            <p class="note" id="drift-caption"></p>
-          </section>
-          <section class="card">
-            <div class="card-title">Legend</div>
-            <ul class="legend">
-              <li><span class="sw zone"></span>Taxi zone</li>
-              <li><span class="sw route"></span>Illustrative route (selected day)</li>
-              <li><span class="sw taxi"></span>Taxi (animated)</li>
-              <li><span class="sw degraded"></span>Degraded month</li>
-            </ul>
-          </section>
-        </aside>
       </main>
+
+      <footer class="site-footer">
+        Paths connect NYC TLC pickup and dropoff zone centers on OpenStreetMap streets (TLC logs zones and times, not GPS tracks).
+      </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

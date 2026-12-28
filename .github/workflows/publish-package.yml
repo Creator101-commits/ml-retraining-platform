@@ -1,0 +1,48 @@
+name: Publish Docker package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web assets for container
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/Creator101-commits/ml-retraining-platform
+            org.opencontainers.image.description=NYC Yellow Taxi ETA FastAPI service and interactive drift explorer
+          tags: |
+            ghcr.io/creator101-commits/ml-retraining-platform:latest
